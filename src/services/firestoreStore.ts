@@ -1,0 +1,273 @@
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  onSnapshot,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+  writeBatch,
+} from 'firebase/firestore';
+import { db, handleFirestoreError, OperationType } from '../firebase.ts';
+import type { PosterItem, PriceListItem, ServiceItem, StoreData, StoreSettings } from '../types.ts';
+
+function sanitizeId(rawId: string, prefix: string): string {
+  const cleaned = rawId.replace(/[^a-zA-Z0-9_\-]/g, '-').slice(0, 120);
+  return cleaned || `${prefix}-${Date.now()}`;
+}
+
+function sanitizePriceList(items: PriceListItem[]): PriceListItem[] {
+  return items
+    .filter((row) => row.name.trim().length > 0)
+    .slice(0, 30)
+    .map((row, idx) => ({
+      id: sanitizeId(row.id || `row-${idx}`, 'row'),
+      name: row.name.trim().slice(0, 160),
+      price: Math.min(1000000, Math.max(0, Number(row.price) || 0)),
+    }));
+}
+
+function buildServicePayload(service: ServiceItem) {
+  const id = sanitizeId(service.id, 'svc');
+  return {
+    id,
+    name: service.name.trim().slice(0, 140) || 'Home Service',
+    category: service.category.trim().slice(0, 60) || 'General',
+    description: service.description.trim().slice(0, 600),
+    image: (service.image || '').slice(0, 300000),
+    originalPrice: Math.min(1000000, Math.max(0, Number(service.originalPrice) || 0)),
+    discountPrice: Math.min(1000000, Math.max(0, Number(service.discountPrice) || 0)),
+    visitingCharge: Math.min(100000, Math.max(0, Number(service.visitingCharge) || 0)),
+    duration: (service.duration || '').trim().slice(0, 60),
+    priceList: sanitizePriceList(service.priceList || []),
+  };
+}
+
+function buildPosterPayload(poster: PosterItem) {
+  const id = sanitizeId(poster.id, 'poster');
+  return {
+    id,
+    title: poster.title.trim().slice(0, 120) || 'Special Offer',
+    subtitle: poster.subtitle.trim().slice(0, 300),
+    ctaLabel: (poster.ctaLabel || 'Book Offer').trim().slice(0, 60),
+    categoryFilter: (poster.categoryFilter || 'All').trim().slice(0, 60),
+    image: (poster.image || '').slice(0, 300000),
+    active: Boolean(poster.active),
+  };
+}
+
+function buildSettingsPayload(settings: StoreSettings) {
+  const digits = String(settings.whatsappNumber || '9661912470').replace(/\D/g, '').slice(-15);
+  const whatsappNumber = digits.length >= 10 ? digits : '9661912470';
+  return {
+    whatsappNumber,
+    defaultVisitingCharge: Math.min(100000, Math.max(0, Number(settings.defaultVisitingCharge) || 0)),
+    singleVisitFeePerOrder: Boolean(settings.singleVisitFeePerOrder),
+  };
+}
+
+export async function checkIsAdminUser(uid: string, email: string | null, emailVerified: boolean): Promise<boolean> {
+  if (!emailVerified) return false;
+  if (email === 'ad62raj@gmail.com') return true;
+  const path = `admins/${uid}`;
+  try {
+    const snap = await getDoc(doc(db, 'admins', uid));
+    return snap.exists();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+}
+
+export interface StoreListenersResult {
+  unsubscribe: () => void;
+}
+
+export function subscribeToStoreData(callbacks: {
+  onServices: (services: ServiceItem[], emptyInDb: boolean) => void;
+  onPosters: (posters: PosterItem[], emptyInDb: boolean) => void;
+  onSettings: (settings: StoreSettings | null) => void;
+  onError: (err: Error) => void;
+}): StoreListenersResult {
+  const unsubServices = onSnapshot(
+    collection(db, 'services'),
+    (snapshot) => {
+      const list: ServiceItem[] = snapshot.docs.map((d) => d.data() as ServiceItem);
+      callbacks.onServices(list, snapshot.empty);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, 'services');
+      } catch (e) {
+        callbacks.onError(e instanceof Error ? e : new Error(String(e)));
+      }
+    },
+  );
+
+  const unsubPosters = onSnapshot(
+    collection(db, 'posters'),
+    (snapshot) => {
+      const list: PosterItem[] = snapshot.docs.map((d) => d.data() as PosterItem);
+      callbacks.onPosters(list, snapshot.empty);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, 'posters');
+      } catch (e) {
+        callbacks.onError(e instanceof Error ? e : new Error(String(e)));
+      }
+    },
+  );
+
+  const unsubSettings = onSnapshot(
+    doc(db, 'settings', 'store'),
+    (snapshot) => {
+      if (snapshot.exists()) {
+        callbacks.onSettings(snapshot.data() as StoreSettings);
+      } else {
+        callbacks.onSettings(null);
+      }
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.GET, 'settings/store');
+      } catch (e) {
+        callbacks.onError(e instanceof Error ? e : new Error(String(e)));
+      }
+    },
+  );
+
+  return {
+    unsubscribe: () => {
+      unsubServices();
+      unsubPosters();
+      unsubSettings();
+    },
+  };
+}
+
+export async function upsertServiceInDb(service: ServiceItem, isNew: boolean): Promise<void> {
+  const payload = buildServicePayload(service);
+  const ref = doc(db, 'services', payload.id);
+  const path = `services/${payload.id}`;
+  try {
+    if (isNew) {
+      await setDoc(ref, {
+        ...payload,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      const snap = await getDoc(ref);
+      if (!snap.exists()) {
+        await setDoc(ref, {
+          ...payload,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        const { id: _ignoreId, ...updatable } = payload;
+        await updateDoc(ref, {
+          ...updatable,
+          updatedAt: serverTimestamp(),
+        });
+      }
+    }
+  } catch (error) {
+    handleFirestoreError(error, isNew ? OperationType.CREATE : OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteServiceInDb(serviceId: string): Promise<void> {
+  const path = `services/${serviceId}`;
+  try {
+    await deleteDoc(doc(db, 'services', serviceId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function upsertPosterInDb(poster: PosterItem, isNew: boolean): Promise<void> {
+  const payload = buildPosterPayload(poster);
+  const ref = doc(db, 'posters', payload.id);
+  const path = `posters/${payload.id}`;
+  try {
+    if (isNew) {
+      await setDoc(ref, {
+        ...payload,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      const snap = await getDoc(ref);
+      if (!snap.exists()) {
+        await setDoc(ref, {
+          ...payload,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        const { id: _ignoreId, ...updatable } = payload;
+        await updateDoc(ref, {
+          ...updatable,
+          updatedAt: serverTimestamp(),
+        });
+      }
+    }
+  } catch (error) {
+    handleFirestoreError(error, isNew ? OperationType.CREATE : OperationType.UPDATE, path);
+  }
+}
+
+export async function deletePosterInDb(posterId: string): Promise<void> {
+  const path = `posters/${posterId}`;
+  try {
+    await deleteDoc(doc(db, 'posters', posterId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function saveSettingsInDb(settings: StoreSettings): Promise<void> {
+  const payload = buildSettingsPayload(settings);
+  const path = 'settings/store';
+  try {
+    await setDoc(doc(db, 'settings', 'store'), {
+      ...payload,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function seedInitialStoreToDb(data: StoreData): Promise<void> {
+  const path = 'services/batch-seed';
+  try {
+    const batch = writeBatch(db);
+    for (const svc of data.services) {
+      const payload = buildServicePayload(svc);
+      batch.set(doc(db, 'services', payload.id), {
+        ...payload,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    for (const poster of data.posters) {
+      const payload = buildPosterPayload(poster);
+      batch.set(doc(db, 'posters', payload.id), {
+        ...payload,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    const settingsPayload = buildSettingsPayload(data.settings);
+    batch.set(doc(db, 'settings', 'store'), {
+      ...settingsPayload,
+      updatedAt: serverTimestamp(),
+    });
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}

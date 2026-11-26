@@ -1,0 +1,6 @@
+{
+  "name": "Aurangabad Service",
+  "description": "Trusted home services in Aurangabad — Plumbing, Electrical, and Home Cleaning booked online with transparent rate cards and instant WhatsApp booking.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

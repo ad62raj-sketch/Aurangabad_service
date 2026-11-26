@@ -1,0 +1,184 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isEmailVerified() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && isEmailVerified() && (
+        request.auth.token.email == 'ad62raj@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isValidPriceListRow(row) {
+      return row is map &&
+        row.keys().hasAll(['id', 'name', 'price']) &&
+        row.keys().hasOnly(['id', 'name', 'price']) &&
+        row.id is string && row.id.size() >= 1 && row.id.size() <= 128 &&
+        row.name is string && row.name.size() <= 160 &&
+        row.price is number && row.price >= 0 && row.price <= 1000000;
+    }
+
+    function isValidService(data, serviceId) {
+      return data.keys().hasAll([
+          'id', 'name', 'category', 'description', 'image',
+          'originalPrice', 'discountPrice', 'visitingCharge',
+          'duration', 'priceList', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'name', 'category', 'description', 'image',
+          'originalPrice', 'discountPrice', 'visitingCharge',
+          'duration', 'priceList', 'createdAt', 'updatedAt'
+        ]) &&
+        data.id == serviceId &&
+        isValidId(data.id) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 140 &&
+        data.category is string && data.category.size() >= 1 && data.category.size() <= 60 &&
+        data.description is string && data.description.size() <= 600 &&
+        data.image is string && data.image.size() <= 300000 &&
+        data.originalPrice is number && data.originalPrice >= 0 && data.originalPrice <= 1000000 &&
+        data.discountPrice is number && data.discountPrice >= 0 && data.discountPrice <= 1000000 &&
+        data.visitingCharge is number && data.visitingCharge >= 0 && data.visitingCharge <= 100000 &&
+        data.duration is string && data.duration.size() <= 60 &&
+        data.priceList is list && data.priceList.size() <= 30 &&
+        (data.priceList.size() == 0 || isValidPriceListRow(data.priceList[0])) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPoster(data, posterId) {
+      return data.keys().hasAll([
+          'id', 'title', 'subtitle', 'ctaLabel', 'categoryFilter',
+          'image', 'active', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'title', 'subtitle', 'ctaLabel', 'categoryFilter',
+          'image', 'active', 'createdAt', 'updatedAt'
+        ]) &&
+        data.id == posterId &&
+        isValidId(data.id) &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+        data.subtitle is string && data.subtitle.size() <= 300 &&
+        data.ctaLabel is string && data.ctaLabel.size() <= 60 &&
+        data.categoryFilter is string && data.categoryFilter.size() <= 60 &&
+        data.image is string && data.image.size() <= 300000 &&
+        data.active is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidStoreSettings(data) {
+      return data.keys().hasAll([
+          'whatsappNumber', 'defaultVisitingCharge', 'singleVisitFeePerOrder', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'whatsappNumber', 'defaultVisitingCharge', 'singleVisitFeePerOrder', 'updatedAt'
+        ]) &&
+        data.whatsappNumber is string &&
+        data.whatsappNumber.size() >= 10 &&
+        data.whatsappNumber.size() <= 15 &&
+        data.whatsappNumber.matches('^[0-9]{10,15}$') &&
+        data.defaultVisitingCharge is number &&
+        data.defaultVisitingCharge >= 0 &&
+        data.defaultVisitingCharge <= 100000 &&
+        data.singleVisitFeePerOrder is bool &&
+        data.updatedAt is timestamp;
+    }
+
+    // Public catalog (no PII); admin-only mutations
+    match /services/{serviceId} {
+      allow get: if isValidId(serviceId);
+      allow list: if true;
+      allow create: if isAdmin() &&
+        isValidId(serviceId) &&
+        isValidService(incoming(), serviceId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isAdmin() &&
+        isValidId(serviceId) &&
+        isValidService(incoming(), serviceId) &&
+        incoming().id == existing().id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'category', 'description', 'image',
+          'originalPrice', 'discountPrice', 'visitingCharge',
+          'duration', 'priceList', 'updatedAt'
+        ]);
+      allow delete: if isAdmin() && isValidId(serviceId);
+    }
+
+    // Public promotional floating posters (no PII); admin-only mutations
+    match /posters/{posterId} {
+      allow get: if isValidId(posterId);
+      allow list: if true;
+      allow create: if isAdmin() &&
+        isValidId(posterId) &&
+        isValidPoster(incoming(), posterId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isAdmin() &&
+        isValidId(posterId) &&
+        isValidPoster(incoming(), posterId) &&
+        incoming().id == existing().id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'subtitle', 'ctaLabel', 'categoryFilter',
+          'image', 'active', 'updatedAt'
+        ]);
+      allow delete: if isAdmin() && isValidId(posterId);
+    }
+
+    // Public storefront settings (/settings/store); admin-only mutations
+    match /settings/{settingId} {
+      allow get: if settingId == 'store';
+      allow list: if false;
+      allow create: if isAdmin() &&
+        settingId == 'store' &&
+        isValidStoreSettings(incoming()) &&
+        incoming().updatedAt == request.time;
+      allow update: if isAdmin() &&
+        settingId == 'store' &&
+        isValidStoreSettings(incoming()) &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'whatsappNumber', 'defaultVisitingCharge', 'singleVisitFeePerOrder', 'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+
+    match /admins/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+      allow list, create, update, delete: if false;
+    }
+
+    match /test/{docId} {
+      allow get: if docId == 'connection';
+      allow list, create, update, delete: if false;
+    }
+  }
+}

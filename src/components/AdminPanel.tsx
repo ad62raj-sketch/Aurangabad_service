@@ -1,0 +1,1034 @@
+import { useEffect, useState } from 'react';
+import type { User } from 'firebase/auth';
+import { signInWithPopup, signOut } from 'firebase/auth';
+import {
+  Check,
+  Database,
+  Edit3,
+  Eye,
+  EyeOff,
+  ImagePlus,
+  Lock,
+  LogOut,
+  Plus,
+  Trash2,
+  X,
+} from 'lucide-react';
+import { ADMIN_EMAIL, auth, googleProvider } from '../firebase.ts';
+import {
+  deletePosterInDb,
+  deleteServiceInDb,
+  saveSettingsInDb,
+  seedInitialStoreToDb,
+  upsertPosterInDb,
+  upsertServiceInDb,
+} from '../services/firestoreStore.ts';
+import type { PosterItem, PriceListItem, ServiceItem, StoreData } from '../types.ts';
+import { resizeImageFileToDataUrl } from '../utils/imageUpload.ts';
+import { ResilientImage } from './ResilientImage.tsx';
+
+interface AdminPanelProps {
+  open: boolean;
+  storeData: StoreData;
+  dbInitialized: boolean;
+  currentUser: User | null;
+  isAuthorizedAdmin: boolean;
+  onClose: () => void;
+  onLock: () => void;
+}
+
+type AdminTab = 'services' | 'posters' | 'settings';
+
+const DEFAULT_CATEGORIES = ['Plumbing', 'Electric', 'Cleaning'];
+
+function createEmptyService(defaultVisitCharge: number): ServiceItem {
+  return {
+    id: `svc-${Date.now()}`,
+    name: '',
+    category: 'Plumbing',
+    description: '',
+    image: '/src/assets/images/service_plumbing_1795698575213.jpg',
+    originalPrice: 599,
+    discountPrice: 399,
+    visitingCharge: defaultVisitCharge,
+    duration: '45 mins',
+    priceList: [{ id: `pl-${Date.now()}`, name: '', price: 199 }],
+  };
+}
+
+function createEmptyPoster(): PosterItem {
+  return {
+    id: `poster-${Date.now()}`,
+    title: '',
+    subtitle: '',
+    ctaLabel: 'Book Offer',
+    categoryFilter: 'All',
+    image: '/src/assets/images/poster_home_offer_1795698576892.jpg',
+    active: true,
+  };
+}
+
+export function AdminPanel({
+  open,
+  storeData,
+  dbInitialized,
+  currentUser,
+  isAuthorizedAdmin,
+  onClose,
+  onLock,
+}: AdminPanelProps) {
+  const [activeTab, setActiveTab] = useState<AdminTab>('services');
+  const [editingService, setEditingService] = useState<ServiceItem | null>(null);
+  const [isNewService, setIsNewService] = useState(false);
+
+  const [editingPoster, setEditingPoster] = useState<PosterItem | null>(null);
+  const [isNewPoster, setIsNewPoster] = useState(false);
+
+  const [settingsDraft, setSettingsDraft] = useState(storeData.settings);
+  const [statusMessage, setStatusMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [authBusy, setAuthBusy] = useState(false);
+
+  useEffect(() => {
+    setSettingsDraft(storeData.settings);
+  }, [storeData.settings]);
+
+  if (!open) return null;
+
+  const notify = (type: 'success' | 'error', text: string) => {
+    setStatusMessage({ type, text });
+    setTimeout(() => setStatusMessage(null), 4000);
+  };
+
+  const ensureInitializedThenRun = async (action: () => Promise<void>, successText: string) => {
+    if (!isAuthorizedAdmin) {
+      notify('error', `Please sign in with Google (${ADMIN_EMAIL}) first to publish live changes.`);
+      return;
+    }
+    setSaving(true);
+    try {
+      if (!dbInitialized) {
+        await seedInitialStoreToDb(storeData);
+      }
+      await action();
+      notify('success', successText);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Database save failed.';
+      notify('error', msg.includes('Missing or insufficient permissions') ? 'Admin Google sign-in required.' : 'Could not save to cloud database.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleGoogleSignIn = async () => {
+    setAuthBusy(true);
+    try {
+      await signInWithPopup(auth, googleProvider);
+      notify('success', 'Signed in with Google.');
+    } catch (err) {
+      notify('error', err instanceof Error ? err.message : 'Google sign-in cancelled.');
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const handleGoogleSignOut = async () => {
+    setAuthBusy(true);
+    try {
+      await signOut(auth);
+      notify('success', 'Signed out.');
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const handleSeedNow = async () => {
+    if (!isAuthorizedAdmin) return;
+    setSaving(true);
+    try {
+      await seedInitialStoreToDb(storeData);
+      notify('success', 'Starter catalog published to live database.');
+    } catch {
+      notify('error', 'Failed to publish starter catalog.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  // --- Service Form Handlers ---
+  const handleServiceImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file || !editingService) return;
+    try {
+      const dataUrl = await resizeImageFileToDataUrl(file);
+      setEditingService({ ...editingService, image: dataUrl });
+    } catch (err) {
+      notify('error', err instanceof Error ? err.message : 'Image upload failed.');
+    }
+  };
+
+  const handleAddPriceListRow = () => {
+    if (!editingService) return;
+    const nextRow: PriceListItem = { id: `pl-${Date.now()}-${Math.floor(Math.random() * 1000)}`, name: '', price: 0 };
+    setEditingService({
+      ...editingService,
+      priceList: [...editingService.priceList, nextRow],
+    });
+  };
+
+  const handleUpdatePriceListRow = (rowId: string, field: 'name' | 'price', value: string) => {
+    if (!editingService) return;
+    setEditingService({
+      ...editingService,
+      priceList: editingService.priceList.map((row) =>
+        row.id === rowId
+          ? { ...row, [field]: field === 'price' ? Math.max(0, Number(value) || 0) : value }
+          : row,
+      ),
+    });
+  };
+
+  const handleRemovePriceListRow = (rowId: string) => {
+    if (!editingService) return;
+    setEditingService({
+      ...editingService,
+      priceList: editingService.priceList.filter((r) => r.id !== rowId),
+    });
+  };
+
+  const handleSaveServiceForm = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingService) return;
+    if (!editingService.name.trim()) {
+      notify('error', 'Service name is required.');
+      return;
+    }
+
+    const cleanedPriceList = editingService.priceList.filter((row) => row.name.trim().length > 0);
+    const cleanedService: ServiceItem = {
+      ...editingService,
+      name: editingService.name.trim(),
+      category: editingService.category.trim() || 'General',
+      description: editingService.description.trim(),
+      originalPrice: Math.max(0, Number(editingService.originalPrice) || 0),
+      discountPrice: Math.max(0, Number(editingService.discountPrice) || 0),
+      visitingCharge: Math.max(0, Number(editingService.visitingCharge) || 0),
+      priceList: cleanedPriceList,
+    };
+
+    await ensureInitializedThenRun(
+      () => upsertServiceInDb(cleanedService, isNewService),
+      isNewService ? 'Service added to live database.' : 'Service updated in live database.',
+    );
+
+    if (isAuthorizedAdmin) {
+      setEditingService(null);
+      setIsNewService(false);
+    }
+  };
+
+  const handleDeleteService = async (serviceId: string) => {
+    await ensureInitializedThenRun(
+      () => deleteServiceInDb(serviceId),
+      'Service deleted from live database.',
+    );
+  };
+
+  // --- Poster Form Handlers ---
+  const handlePosterImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file || !editingPoster) return;
+    try {
+      const dataUrl = await resizeImageFileToDataUrl(file);
+      setEditingPoster({ ...editingPoster, image: dataUrl });
+    } catch (err) {
+      notify('error', err instanceof Error ? err.message : 'Poster image upload failed.');
+    }
+  };
+
+  const handleSavePosterForm = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingPoster) return;
+    if (!editingPoster.title.trim()) {
+      notify('error', 'Poster title is required.');
+      return;
+    }
+
+    const cleanedPoster: PosterItem = {
+      ...editingPoster,
+      title: editingPoster.title.trim(),
+      subtitle: editingPoster.subtitle.trim(),
+      ctaLabel: editingPoster.ctaLabel.trim() || 'Book Offer',
+    };
+
+    await ensureInitializedThenRun(
+      () => upsertPosterInDb(cleanedPoster, isNewPoster),
+      isNewPoster ? 'Poster added to live database.' : 'Poster updated in live database.',
+    );
+
+    if (isAuthorizedAdmin) {
+      setEditingPoster(null);
+      setIsNewPoster(false);
+    }
+  };
+
+  const handleTogglePosterActive = async (poster: PosterItem) => {
+    await ensureInitializedThenRun(
+      () => upsertPosterInDb({ ...poster, active: !poster.active }, false),
+      'Poster visibility updated live.',
+    );
+  };
+
+  const handleDeletePoster = async (posterId: string) => {
+    await ensureInitializedThenRun(
+      () => deletePosterInDb(posterId),
+      'Poster deleted from live database.',
+    );
+  };
+
+  // --- Settings Save ---
+  const handleSaveSettings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await ensureInitializedThenRun(
+      () => saveSettingsInDb(settingsDraft),
+      'Store settings saved to live database.',
+    );
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-black/55 backdrop-blur-[2px]"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Admin control panel"
+    >
+      <div className="bg-white border border-zinc-200 rounded-2xl w-full max-w-4xl max-h-[92vh] flex flex-col overflow-hidden shadow-2xl">
+        {/* Header */}
+        <div className="px-6 py-4 border-b border-zinc-200 flex items-center justify-between gap-4 bg-zinc-50 shrink-0">
+          <div className="flex items-center gap-3">
+            <img
+              src="/assets/aistudio/Screenshot_2026_0927_113853_f7dc6904.png"
+              alt="Aurangabad Service Logo"
+              className="h-9 w-auto rounded border border-zinc-200 object-contain bg-white"
+            />
+            <div>
+              <h2 className="font-display text-base font-bold text-zinc-900">
+                Admin Control Panel
+              </h2>
+              <p className="text-xs text-zinc-500">
+                Live cloud database sync for all visitors across devices
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={onLock}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-zinc-700 bg-white border border-zinc-200 hover:bg-zinc-100 rounded-lg cursor-pointer"
+            >
+              <Lock className="w-3.5 h-3.5" />
+              <span>Lock</span>
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close admin panel"
+              className="p-2 text-zinc-500 hover:text-zinc-900 hover:bg-zinc-200 rounded-lg cursor-pointer"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
+        </div>
+
+        {/* Cloud Database Connection Banner */}
+        <div className="px-6 py-3 border-b border-zinc-200 bg-zinc-50/70 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shrink-0">
+          <div className="flex items-center gap-2.5 text-xs">
+            <Database className="w-4 h-4 text-[#0F766E] shrink-0" />
+            {!currentUser ? (
+              <span className="text-zinc-700">
+                Sign in with Google (<strong className="font-mono">{ADMIN_EMAIL}</strong>) to save changes to the live database.
+              </span>
+            ) : isAuthorizedAdmin ? (
+              <span className="text-zinc-700">
+                Connected as <strong className="text-zinc-900">{currentUser.email}</strong>
+                {!dbInitialized && ' · Starter catalog ready to publish'}
+              </span>
+            ) : (
+              <span className="text-red-700 font-medium">
+                Signed in as {currentUser.email}. Only {ADMIN_EMAIL} can publish live changes.
+              </span>
+            )}
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            {isAuthorizedAdmin && !dbInitialized && (
+              <button
+                type="button"
+                disabled={saving}
+                onClick={handleSeedNow}
+                className="px-3 py-1.5 text-xs font-semibold text-white bg-[#18181B] hover:bg-[#0F766E] rounded-lg cursor-pointer disabled:opacity-60"
+              >
+                Publish Starter Catalog
+              </button>
+            )}
+            {!currentUser ? (
+              <button
+                type="button"
+                disabled={authBusy}
+                onClick={handleGoogleSignIn}
+                className="px-3.5 py-1.5 text-xs font-semibold text-white bg-[#0F766E] hover:bg-[#0D5F58] rounded-lg cursor-pointer disabled:opacity-60"
+              >
+                {authBusy ? 'Signing in...' : 'Sign in with Google'}
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={authBusy}
+                onClick={handleGoogleSignOut}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-zinc-700 bg-white border border-zinc-200 hover:bg-zinc-100 rounded-lg cursor-pointer"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                <span>Sign Out</span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Navigation Tabs */}
+        <div className="px-6 pt-3 border-b border-zinc-200 flex items-center justify-between gap-4 bg-white shrink-0">
+          <div className="flex items-center gap-1">
+            {(
+              [
+                { id: 'services', label: `Services (${storeData.services.length})` },
+                { id: 'posters', label: `Floating Posters (${storeData.posters.length})` },
+                { id: 'settings', label: 'Store Settings' },
+              ] as const
+            ).map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => {
+                  setActiveTab(tab.id);
+                  setEditingService(null);
+                  setEditingPoster(null);
+                }}
+                className={`px-4 py-2.5 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap cursor-pointer ${
+                  activeTab === tab.id
+                    ? 'border-[#0F766E] text-[#0F766E]'
+                    : 'border-transparent text-zinc-500 hover:text-zinc-900'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+
+          {statusMessage && (
+            <div
+              className={`text-xs font-medium px-3 py-1 rounded-md mb-2 ${
+                statusMessage.type === 'success'
+                  ? 'bg-emerald-50 text-[#0F766E]'
+                  : 'bg-red-50 text-red-700'
+              }`}
+            >
+              {statusMessage.text}
+            </div>
+          )}
+        </div>
+
+        {/* Body */}
+        <div className="flex-1 overflow-y-auto p-6">
+          {/* SERVICES TAB */}
+          {activeTab === 'services' && !editingService && (
+            <div className="space-y-4">
+              <div className="flex items-center justify-between">
+                <h3 className="font-display text-sm font-bold text-zinc-900">
+                  All Services &amp; Rate Cards
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsNewService(true);
+                    setEditingService(createEmptyService(storeData.settings.defaultVisitingCharge));
+                  }}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#0F766E] hover:bg-[#0D5F58] rounded-lg cursor-pointer"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>Add New Service</span>
+                </button>
+              </div>
+
+              <div className="divide-y divide-zinc-200 border border-zinc-200 rounded-xl overflow-hidden">
+                {storeData.services.map((svc) => (
+                  <div
+                    key={svc.id}
+                    className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white hover:bg-zinc-50/70"
+                  >
+                    <div className="flex items-center gap-3.5 min-w-0">
+                      <div className="w-16 h-12 rounded-lg overflow-hidden bg-zinc-100 shrink-0">
+                        <ResilientImage src={svc.image} alt={svc.name} className="w-full h-full object-cover" />
+                      </div>
+                      <div className="min-w-0">
+                        <h4 className="text-sm font-semibold text-zinc-900 truncate">{svc.name}</h4>
+                        <p className="text-xs text-zinc-500 mt-0.5 tabular-nums">
+                          {svc.category} · Discount ₹{svc.discountPrice}{' '}
+                          <span className="line-through text-zinc-400">₹{svc.originalPrice}</span> · Visit{' '}
+                          {svc.visitingCharge > 0 ? `₹${svc.visitingCharge}` : 'Free'} · {svc.priceList.length} rate items
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsNewService(false);
+                          setEditingService(JSON.parse(JSON.stringify(svc)) as ServiceItem);
+                        }}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-zinc-700 bg-zinc-100 hover:bg-zinc-200 rounded-lg cursor-pointer"
+                      >
+                        <Edit3 className="w-3.5 h-3.5" />
+                        <span>Edit</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={saving}
+                        onClick={() => handleDeleteService(svc.id)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-red-700 bg-red-50 hover:bg-red-100 rounded-lg cursor-pointer disabled:opacity-60"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>Delete</span>
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* ADD / EDIT SERVICE FORM */}
+          {activeTab === 'services' && editingService && (
+            <form onSubmit={handleSaveServiceForm} className="space-y-6">
+              <div className="flex items-center justify-between pb-3 border-b border-zinc-200">
+                <h3 className="font-display text-base font-bold text-zinc-900">
+                  {isNewService ? 'Add New Service' : `Edit: ${editingService.name}`}
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setEditingService(null)}
+                  className="text-xs font-medium text-zinc-600 hover:text-zinc-900 cursor-pointer"
+                >
+                  Back to list
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+                {/* Photo Upload */}
+                <div className="space-y-3">
+                  <label className="block text-xs font-semibold text-zinc-700">Service Photo</label>
+                  <div className="aspect-[4/3] rounded-xl overflow-hidden bg-zinc-100 border border-zinc-200">
+                    <ResilientImage
+                      src={editingService.image}
+                      alt={editingService.name || 'Service preview'}
+                      className="w-full h-full object-cover"
+                    />
+                  </div>
+                  <label className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 text-xs font-semibold text-zinc-800 bg-zinc-100 hover:bg-zinc-200 rounded-lg cursor-pointer transition-colors">
+                    <ImagePlus className="w-4 h-4" />
+                    <span>Upload Photo from Device</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      onChange={handleServiceImageUpload}
+                      className="hidden"
+                    />
+                  </label>
+                </div>
+
+                {/* Core Fields */}
+                <div className="md:col-span-2 grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div className="sm:col-span-2">
+                    <label className="block text-xs font-medium text-zinc-700 mb-1">Service Name *</label>
+                    <input
+                      type="text"
+                      required
+                      maxLength={140}
+                      value={editingService.name}
+                      onChange={(e) => setEditingService({ ...editingService, name: e.target.value })}
+                      placeholder="e.g. Tap & Pipe Leakage Repair"
+                      className="w-full px-3.5 py-2 text-sm border border-zinc-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F766E]"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-medium text-zinc-700 mb-1">Category *</label>
+                    <input
+                      type="text"
+                      maxLength={60}
+                      list="service-categories-list"
+                      value={editingService.category}
+                      onChange={(e) => setEditingService({ ...editingService, category: e.target.value })}
+                      placeholder="Plumbing / Electric / Cleaning"
+                      className="w-full px-3.5 py-2 text-sm border border-zinc-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F766E]"
+                    />
+                    <datalist id="service-categories-list">
+                      {DEFAULT_CATEGORIES.map((cat) => (
+                        <option key={cat} value={cat} />
+                      ))}
+                    </datalist>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-medium text-zinc-700 mb-1">Estimated Duration</label>
+                    <input
+                      type="text"
+                      maxLength={60}
+                      value={editingService.duration}
+                      onChange={(e) => setEditingService({ ...editingService, duration: e.target.value })}
+                      placeholder="e.g. 45 mins"
+                      className="w-full px-3.5 py-2 text-sm border border-zinc-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F766E]"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-medium text-zinc-700 mb-1">
+                      Original Price (Cut Price ₹) *
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      max={1000000}
+                      required
+                      value={editingService.originalPrice}
+                      onChange={(e) =>
+                        setEditingService({ ...editingService, originalPrice: Number(e.target.value) })
+                      }
+                      className="w-full px-3.5 py-2 text-sm font-mono border border-zinc-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F766E]"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-medium text-zinc-700 mb-1">
+                      Discount Price (Selling ₹) *
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      max={1000000}
+                      required
+                      value={editingService.discountPrice}
+                      onChange={(e) =>
+                        setEditingService({ ...editingService, discountPrice: Number(e.target.value) })
+                      }
+                      className="w-full px-3.5 py-2 text-sm font-mono border border-zinc-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F766E]"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-medium text-zinc-700 mb-1">
+                      Visiting Charge (₹, 0 for Free)
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      max={100000}
+                      value={editingService.visitingCharge}
+                      onChange={(e) =>
+                        setEditingService({ ...editingService, visitingCharge: Number(e.target.value) })
+                      }
+                      className="w-full px-3.5 py-2 text-sm font-mono border border-zinc-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F766E]"
+                    />
+                  </div>
+
+                  <div className="flex items-end pb-1">
+                    <p className="text-xs text-zinc-600 tabular-nums">
+                      Preview:{' '}
+                      <strong className="font-mono text-zinc-900">₹{editingService.discountPrice}</strong>{' '}
+                      {editingService.originalPrice > editingService.discountPrice && (
+                        <span className="line-through text-zinc-400 font-mono">
+                          ₹{editingService.originalPrice}
+                        </span>
+                      )}
+                    </p>
+                  </div>
+
+                  <div className="sm:col-span-2">
+                    <label className="block text-xs font-medium text-zinc-700 mb-1">Description</label>
+                    <textarea
+                      rows={2}
+                      maxLength={600}
+                      value={editingService.description}
+                      onChange={(e) => setEditingService({ ...editingService, description: e.target.value })}
+                      placeholder="Short summary of what is included in this service..."
+                      className="w-full px-3.5 py-2 text-sm border border-zinc-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F766E]"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* Price List / Rate Card Editor */}
+              <div className="border-t border-zinc-200 pt-5 space-y-3">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <h4 className="font-display text-sm font-bold text-zinc-900">
+                      Price List / Rate Card Items
+                    </h4>
+                    <p className="text-xs text-zinc-500">
+                      Itemized sub-task rates shown when customers click Rate Card
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleAddPriceListRow}
+                    disabled={editingService.priceList.length >= 30}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-zinc-800 bg-zinc-100 hover:bg-zinc-200 rounded-lg cursor-pointer disabled:opacity-50"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Add Row</span>
+                  </button>
+                </div>
+
+                <div className="space-y-2">
+                  {editingService.priceList.map((row) => (
+                    <div key={row.id} className="flex items-center gap-2.5">
+                      <input
+                        type="text"
+                        maxLength={160}
+                        value={row.name}
+                        onChange={(e) => handleUpdatePriceListRow(row.id, 'name', e.target.value)}
+                        placeholder="Task / Item name (e.g. Tap Replacement)"
+                        className="flex-1 px-3 py-2 text-sm border border-zinc-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F766E]"
+                      />
+                      <div className="relative w-32">
+                        <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs text-zinc-500">₹</span>
+                        <input
+                          type="number"
+                          min={0}
+                          max={1000000}
+                          value={row.price}
+                          onChange={(e) => handleUpdatePriceListRow(row.id, 'price', e.target.value)}
+                          className="w-full pl-7 pr-3 py-2 text-sm font-mono border border-zinc-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F766E]"
+                        />
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleRemovePriceListRow(row.id)}
+                        aria-label="Remove price row"
+                        className="p-2 text-zinc-400 hover:text-red-600 cursor-pointer"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div className="flex items-center justify-end gap-3 pt-4 border-t border-zinc-200">
+                <button
+                  type="button"
+                  onClick={() => setEditingService(null)}
+                  className="px-4 py-2 text-sm font-medium text-zinc-700 bg-zinc-100 hover:bg-zinc-200 rounded-lg cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={saving}
+                  className="inline-flex items-center gap-2 px-5 py-2 text-sm font-semibold text-white bg-[#0F766E] hover:bg-[#0D5F58] rounded-lg cursor-pointer disabled:opacity-60"
+                >
+                  <Check className="w-4 h-4" />
+                  <span>{saving ? 'Saving...' : 'Save Service'}</span>
+                </button>
+              </div>
+            </form>
+          )}
+
+          {/* FLOATING POSTERS TAB */}
+          {activeTab === 'posters' && !editingPoster && (
+            <div className="space-y-4">
+              <div className="flex items-center justify-between">
+                <div>
+                  <h3 className="font-display text-sm font-bold text-zinc-900">
+                    Floating Screen Posters
+                  </h3>
+                  <p className="text-xs text-zinc-500">
+                    Active posters appear as a floating promotional banner on your storefront
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsNewPoster(true);
+                    setEditingPoster(createEmptyPoster());
+                  }}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#0F766E] hover:bg-[#0D5F58] rounded-lg cursor-pointer"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>Add Poster</span>
+                </button>
+              </div>
+
+              {storeData.posters.length === 0 ? (
+                <div className="border border-zinc-200 rounded-xl p-8 text-center text-sm text-zinc-500">
+                  No posters created yet. Click Add Poster to launch a floating banner.
+                </div>
+              ) : (
+                <div className="divide-y divide-zinc-200 border border-zinc-200 rounded-xl overflow-hidden">
+                  {storeData.posters.map((poster) => (
+                    <div
+                      key={poster.id}
+                      className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white"
+                    >
+                      <div className="flex items-center gap-3.5 min-w-0">
+                        <div className="w-20 h-12 rounded-lg overflow-hidden bg-zinc-100 shrink-0">
+                          <ResilientImage src={poster.image} alt={poster.title} className="w-full h-full object-cover" />
+                        </div>
+                        <div className="min-w-0">
+                          <h4 className="text-sm font-semibold text-zinc-900 truncate">{poster.title}</h4>
+                          <p className="text-xs text-zinc-500 truncate mt-0.5">{poster.subtitle}</p>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          disabled={saving}
+                          onClick={() => handleTogglePosterActive(poster)}
+                          className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg cursor-pointer ${
+                            poster.active
+                              ? 'bg-emerald-50 text-[#0F766E]'
+                              : 'bg-zinc-100 text-zinc-600'
+                          }`}
+                        >
+                          {poster.active ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
+                          <span>{poster.active ? 'Visible' : 'Hidden'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setIsNewPoster(false);
+                            setEditingPoster({ ...poster });
+                          }}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-zinc-700 bg-zinc-100 hover:bg-zinc-200 rounded-lg cursor-pointer"
+                        >
+                          <Edit3 className="w-3.5 h-3.5" />
+                          <span>Edit</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={saving}
+                          onClick={() => handleDeletePoster(poster.id)}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-red-700 bg-red-50 hover:bg-red-100 rounded-lg cursor-pointer disabled:opacity-60"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>Delete</span>
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* ADD / EDIT POSTER FORM */}
+          {activeTab === 'posters' && editingPoster && (
+            <form onSubmit={handleSavePosterForm} className="space-y-6">
+              <div className="flex items-center justify-between pb-3 border-b border-zinc-200">
+                <h3 className="font-display text-base font-bold text-zinc-900">
+                  {isNewPoster ? 'Add Floating Poster' : `Edit Poster: ${editingPoster.title}`}
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setEditingPoster(null)}
+                  className="text-xs font-medium text-zinc-600 hover:text-zinc-900 cursor-pointer"
+                >
+                  Back to list
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                <div className="space-y-3">
+                  <label className="block text-xs font-semibold text-zinc-700">Poster Image</label>
+                  <div className="aspect-[16/9] rounded-xl overflow-hidden bg-zinc-100 border border-zinc-200">
+                    <ResilientImage
+                      src={editingPoster.image}
+                      alt={editingPoster.title || 'Poster preview'}
+                      className="w-full h-full object-cover"
+                    />
+                  </div>
+                  <label className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 text-xs font-semibold text-zinc-800 bg-zinc-100 hover:bg-zinc-200 rounded-lg cursor-pointer">
+                    <ImagePlus className="w-4 h-4" />
+                    <span>Upload Poster Image</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      onChange={handlePosterImageUpload}
+                      className="hidden"
+                    />
+                  </label>
+                </div>
+
+                <div className="space-y-4">
+                  <div>
+                    <label className="block text-xs font-medium text-zinc-700 mb-1">Poster Title *</label>
+                    <input
+                      type="text"
+                      required
+                      maxLength={120}
+                      value={editingPoster.title}
+                      onChange={(e) => setEditingPoster({ ...editingPoster, title: e.target.value })}
+                      placeholder="e.g. Festive Deep Cleaning Offer"
+                      className="w-full px-3.5 py-2 text-sm border border-zinc-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F766E]"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-medium text-zinc-700 mb-1">Offer Details</label>
+                    <textarea
+                      rows={2}
+                      maxLength={300}
+                      value={editingPoster.subtitle}
+                      onChange={(e) => setEditingPoster({ ...editingPoster, subtitle: e.target.value })}
+                      placeholder="e.g. Flat 20% off on 2BHK deep cleaning this week."
+                      className="w-full px-3.5 py-2 text-sm border border-zinc-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F766E]"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-medium text-zinc-700 mb-1">Button Label</label>
+                      <input
+                        type="text"
+                        maxLength={60}
+                        value={editingPoster.ctaLabel}
+                        onChange={(e) => setEditingPoster({ ...editingPoster, ctaLabel: e.target.value })}
+                        placeholder="Book Offer"
+                        className="w-full px-3.5 py-2 text-sm border border-zinc-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F766E]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-zinc-700 mb-1">Link to Category</label>
+                      <select
+                        value={editingPoster.categoryFilter}
+                        onChange={(e) =>
+                          setEditingPoster({ ...editingPoster, categoryFilter: e.target.value })
+                        }
+                        className="w-full px-3.5 py-2 text-sm border border-zinc-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-[#0F766E]"
+                      >
+                        <option value="All">All Services</option>
+                        <option value="Plumbing">Plumbing</option>
+                        <option value="Electric">Electric</option>
+                        <option value="Cleaning">Cleaning</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <label className="flex items-center gap-2.5 text-sm text-zinc-800 cursor-pointer pt-1">
+                    <input
+                      type="checkbox"
+                      checked={editingPoster.active}
+                      onChange={(e) => setEditingPoster({ ...editingPoster, active: e.target.checked })}
+                      className="w-4 h-4 accent-[#0F766E] rounded"
+                    />
+                    <span>Show floating poster on website</span>
+                  </label>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-end gap-3 pt-4 border-t border-zinc-200">
+                <button
+                  type="button"
+                  onClick={() => setEditingPoster(null)}
+                  className="px-4 py-2 text-sm font-medium text-zinc-700 bg-zinc-100 hover:bg-zinc-200 rounded-lg cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={saving}
+                  className="inline-flex items-center gap-2 px-5 py-2 text-sm font-semibold text-white bg-[#0F766E] hover:bg-[#0D5F58] rounded-lg cursor-pointer disabled:opacity-60"
+                >
+                  <Check className="w-4 h-4" />
+                  <span>{saving ? 'Saving...' : 'Save Poster'}</span>
+                </button>
+              </div>
+            </form>
+          )}
+
+          {/* SETTINGS TAB */}
+          {activeTab === 'settings' && (
+            <form onSubmit={handleSaveSettings} className="max-w-lg space-y-5">
+              <div>
+                <h3 className="font-display text-sm font-bold text-zinc-900">
+                  Booking &amp; Visiting Charge Settings
+                </h3>
+                <p className="text-xs text-zinc-500 mt-0.5">
+                  Configure where customer WhatsApp bookings are sent and default visit fees.
+                </p>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-zinc-700 mb-1">
+                  WhatsApp Receiver Number (10 digits)
+                </label>
+                <input
+                  type="tel"
+                  required
+                  value={settingsDraft.whatsappNumber}
+                  onChange={(e) =>
+                    setSettingsDraft({ ...settingsDraft, whatsappNumber: e.target.value })
+                  }
+                  className="w-full px-3.5 py-2.5 text-sm font-mono border border-zinc-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F766E]"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-zinc-700 mb-1">
+                  Default Visiting Charge for New Services (₹)
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  max={100000}
+                  value={settingsDraft.defaultVisitingCharge}
+                  onChange={(e) =>
+                    setSettingsDraft({
+                      ...settingsDraft,
+                      defaultVisitingCharge: Math.max(0, Number(e.target.value) || 0),
+                    })
+                  }
+                  className="w-full px-3.5 py-2.5 text-sm font-mono border border-zinc-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F766E]"
+                />
+              </div>
+
+              <label className="flex items-start gap-2.5 text-sm text-zinc-800 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={settingsDraft.singleVisitFeePerOrder}
+                  onChange={(e) =>
+                    setSettingsDraft({ ...settingsDraft, singleVisitFeePerOrder: e.target.checked })
+                  }
+                  className="w-4 h-4 accent-[#0F766E] rounded mt-0.5"
+                />
+                <span>
+                  Charge single visiting fee per booking order (recommended when customers book multiple tasks together)
+                </span>
+              </label>
+
+              <button
+                type="submit"
+                disabled={saving}
+                className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold text-white bg-[#0F766E] hover:bg-[#0D5F58] rounded-lg cursor-pointer disabled:opacity-60"
+              >
+                <Check className="w-4 h-4" />
+                <span>{saving ? 'Saving...' : 'Save Settings'}</span>
+              </button>
+            </form>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
