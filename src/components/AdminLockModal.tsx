@@ -4,13 +4,13 @@ import { Lock, X } from 'lucide-react';
 interface AdminLockModalProps {
   open: boolean;
   onClose: () => void;
-  onUnlock: (pin: string) => void;
+  onUnlock: () => void;
 }
 
-const ADMIN_PIN = '2009';
+const ADMIN_PASSWORD = 'Admin@2026';
 
 export function AdminLockModal({ open, onClose, onUnlock }: AdminLockModalProps) {
-  const [pin, setPin] = useState('');
+  const [password, setPassword] = useState('');
   const [error, setError] = useState('');
 
   if (!open) return null;
@@ -18,17 +18,17 @@ export function AdminLockModal({ open, onClose, onUnlock }: AdminLockModalProps)
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
-    const trimmed = pin.trim();
+    const trimmed = password.trim();
     if (!trimmed) {
-      setError('Please enter your admin PIN.');
+      setError('Please enter your admin password.');
       return;
     }
 
-    if (trimmed === ADMIN_PIN) {
-      setPin('');
-      onUnlock(trimmed);
+    if (trimmed === ADMIN_PASSWORD) {
+      setPassword('');
+      onUnlock();
     } else {
-      setError('Incorrect PIN. Please try again.');
+      setError('Incorrect password. Please try again.');
     }
   };
 
@@ -38,7 +38,7 @@ export function AdminLockModal({ open, onClose, onUnlock }: AdminLockModalProps)
       onClick={onClose}
       role="dialog"
       aria-modal="true"
-      aria-labelledby="admin-pin-title"
+      aria-labelledby="admin-password-title"
     >
       <div
         className="bg-white border border-zinc-200 rounded-2xl max-w-sm w-full p-6 shadow-xl space-y-4"
@@ -50,10 +50,10 @@ export function AdminLockModal({ open, onClose, onUnlock }: AdminLockModalProps)
               <Lock className="w-4 h-4" />
             </div>
             <div>
-              <h2 id="admin-pin-title" className="font-display text-base font-bold text-zinc-900">
+              <h2 id="admin-password-title" className="font-display text-base font-bold text-zinc-900">
                 Admin Access
               </h2>
-              <p className="text-xs text-zinc-500">Enter 4-digit security PIN</p>
+              <p className="text-xs text-zinc-500">Enter admin password to manage services</p>
             </div>
           </div>
           <button
@@ -74,19 +74,17 @@ export function AdminLockModal({ open, onClose, onUnlock }: AdminLockModalProps)
           )}
 
           <div>
-            <label htmlFor="admin-pin-input" className="sr-only">
-              Admin PIN
+            <label htmlFor="admin-password-input" className="sr-only">
+              Admin Password
             </label>
             <input
-              id="admin-pin-input"
+              id="admin-password-input"
               type="password"
-              inputMode="numeric"
-              maxLength={8}
               autoFocus
-              value={pin}
-              onChange={(e) => setPin(e.target.value)}
-              placeholder="Enter PIN"
-              className="w-full px-4 py-3 text-center text-lg font-mono tracking-[0.35em] border border-zinc-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#0F766E] focus:border-transparent"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              placeholder="Enter admin password"
+              className="w-full px-4 py-3 text-sm font-mono border border-zinc-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#0F766E] focus:border-transparent"
             />
           </div>
 

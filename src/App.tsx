@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { onAuthStateChanged, type User } from 'firebase/auth';
 import { ArrowRight, Lock, Search, ShoppingBag } from 'lucide-react';
 import { AdminLockModal } from './components/AdminLockModal.tsx';
 import { AdminPanel } from './components/AdminPanel.tsx';
@@ -10,12 +9,7 @@ import { ResilientImage } from './components/ResilientImage.tsx';
 import { ServiceCard } from './components/ServiceCard.tsx';
 import { ServiceDetailModal } from './components/ServiceDetailModal.tsx';
 import { DEFAULT_STORE_DATA } from './data/defaultData.ts';
-import { auth } from './firebase.ts';
-import {
-  checkIsAdminUser,
-  seedInitialStoreToDb,
-  subscribeToStoreData,
-} from './services/firestoreStore.ts';
+import { seedInitialStoreToDb, subscribeToStoreData } from './services/firestoreStore.ts';
 import type { CartEntry, PosterItem, ServiceItem, StoreData, StoreSettings } from './types.ts';
 
 const LOCAL_CART_KEY = 'aurangabad_service_cart_v1';
@@ -44,12 +38,10 @@ export default function App() {
   const [cartOpen, setCartOpen] = useState<boolean>(false);
   const [detailService, setDetailService] = useState<ServiceItem | null>(null);
 
-  // Admin & Auth state
+  // Admin password lock state
   const [lockModalOpen, setLockModalOpen] = useState<boolean>(false);
   const [adminPanelOpen, setAdminPanelOpen] = useState<boolean>(false);
-  const [pinUnlocked, setPinUnlocked] = useState<boolean>(false);
-  const [currentUser, setCurrentUser] = useState<User | null>(null);
-  const [isAuthorizedAdmin, setIsAuthorizedAdmin] = useState<boolean>(false);
+  const [passwordUnlocked, setPasswordUnlocked] = useState<boolean>(false);
   const autoSeededRef = useRef<boolean>(false);
 
   // Subscribe to real-time Firestore collections
@@ -83,33 +75,15 @@ export default function App() {
     return () => unsubscribe();
   }, []);
 
-  // Track Firebase Authentication state
+  // Auto-seed starter catalog into Firestore once when admin unlocks panel and DB is empty
   useEffect(() => {
-    const unsubAuth = onAuthStateChanged(auth, async (user) => {
-      setCurrentUser(user);
-      if (!user) {
-        setIsAuthorizedAdmin(false);
-        return;
-      }
-      try {
-        const allowed = await checkIsAdminUser(user.uid, user.email, user.emailVerified);
-        setIsAuthorizedAdmin(allowed);
-      } catch {
-        setIsAuthorizedAdmin(false);
-      }
-    });
-    return () => unsubAuth();
-  }, []);
-
-  // Auto-seed starter catalog into Firestore once when authorized admin signs in and DB is empty
-  useEffect(() => {
-    if (isAuthorizedAdmin && !dbInitialized && !autoSeededRef.current) {
+    if (passwordUnlocked && !dbInitialized && !autoSeededRef.current) {
       autoSeededRef.current = true;
       seedInitialStoreToDb(DEFAULT_STORE_DATA).catch(() => {
         autoSeededRef.current = false;
       });
     }
-  }, [isAuthorizedAdmin, dbInitialized]);
+  }, [passwordUnlocked, dbInitialized]);
 
   useEffect(() => {
     try {
@@ -193,7 +167,7 @@ export default function App() {
   };
 
   const handleOpenAdmin = () => {
-    if (pinUnlocked) {
+    if (passwordUnlocked) {
       setAdminPanelOpen(true);
     } else {
       setLockModalOpen(true);
@@ -437,14 +411,14 @@ export default function App() {
         </div>
       </footer>
 
-      {/* Bottom-Left Corner PIN-Locked Admin Trigger */}
+      {/* Bottom-Left Corner Password-Locked Admin Trigger */}
       <button
         type="button"
         onClick={handleOpenAdmin}
         className="fixed bottom-4 left-4 z-40 inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold text-zinc-800 bg-white border border-zinc-300 hover:border-zinc-900 rounded-lg shadow-md transition-colors cursor-pointer"
       >
         <Lock className="w-3.5 h-3.5 text-zinc-600" />
-        <span>{pinUnlocked ? 'Admin Panel' : 'Admin'}</span>
+        <span>{passwordUnlocked ? 'Admin Panel' : 'Admin'}</span>
       </button>
 
       {/* Floating Promotional Poster Banner */}
@@ -475,12 +449,12 @@ export default function App() {
         onClearCart={handleClearCart}
       />
 
-      {/* Admin PIN Lock Modal (PIN: 2009) */}
+      {/* Admin Password Lock Modal */}
       <AdminLockModal
         open={lockModalOpen}
         onClose={() => setLockModalOpen(false)}
         onUnlock={() => {
-          setPinUnlocked(true);
+          setPasswordUnlocked(true);
           setLockModalOpen(false);
           setAdminPanelOpen(true);
         }}
@@ -491,11 +465,9 @@ export default function App() {
         open={adminPanelOpen}
         storeData={storeData}
         dbInitialized={dbInitialized}
-        currentUser={currentUser}
-        isAuthorizedAdmin={isAuthorizedAdmin}
         onClose={() => setAdminPanelOpen(false)}
         onLock={() => {
-          setPinUnlocked(false);
+          setPasswordUnlocked(false);
           setAdminPanelOpen(false);
         }}
       />

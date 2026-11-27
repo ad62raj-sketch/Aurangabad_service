@@ -67,18 +67,6 @@ function buildSettingsPayload(settings: StoreSettings) {
   };
 }
 
-export async function checkIsAdminUser(uid: string, email: string | null, emailVerified: boolean): Promise<boolean> {
-  if (!emailVerified) return false;
-  if (email === 'ad62raj@gmail.com') return true;
-  const path = `admins/${uid}`;
-  try {
-    const snap = await getDoc(doc(db, 'admins', uid));
-    return snap.exists();
-  } catch (error) {
-    handleFirestoreError(error, OperationType.GET, path);
-  }
-}
-
 export interface StoreListenersResult {
   unsubscribe: () => void;
 }
@@ -245,28 +233,50 @@ export async function seedInitialStoreToDb(data: StoreData): Promise<void> {
   const path = 'services/batch-seed';
   try {
     const batch = writeBatch(db);
+    let hasWrites = false;
+
     for (const svc of data.services) {
       const payload = buildServicePayload(svc);
-      batch.set(doc(db, 'services', payload.id), {
-        ...payload,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
+      const ref = doc(db, 'services', payload.id);
+      const snap = await getDoc(ref);
+      if (!snap.exists()) {
+        batch.set(ref, {
+          ...payload,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        hasWrites = true;
+      }
     }
+
     for (const poster of data.posters) {
       const payload = buildPosterPayload(poster);
-      batch.set(doc(db, 'posters', payload.id), {
-        ...payload,
-        createdAt: serverTimestamp(),
+      const ref = doc(db, 'posters', payload.id);
+      const snap = await getDoc(ref);
+      if (!snap.exists()) {
+        batch.set(ref, {
+          ...payload,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        hasWrites = true;
+      }
+    }
+
+    const settingsRef = doc(db, 'settings', 'store');
+    const settingsSnap = await getDoc(settingsRef);
+    if (!settingsSnap.exists()) {
+      const settingsPayload = buildSettingsPayload(data.settings);
+      batch.set(settingsRef, {
+        ...settingsPayload,
         updatedAt: serverTimestamp(),
       });
+      hasWrites = true;
     }
-    const settingsPayload = buildSettingsPayload(data.settings);
-    batch.set(doc(db, 'settings', 'store'), {
-      ...settingsPayload,
-      updatedAt: serverTimestamp(),
-    });
-    await batch.commit();
+
+    if (hasWrites) {
+      await batch.commit();
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }

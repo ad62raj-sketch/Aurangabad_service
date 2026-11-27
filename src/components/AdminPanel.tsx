@@ -1,6 +1,4 @@
 import { useEffect, useState } from 'react';
-import type { User } from 'firebase/auth';
-import { signInWithPopup, signOut } from 'firebase/auth';
 import {
   Check,
   Database,
@@ -9,12 +7,10 @@ import {
   EyeOff,
   ImagePlus,
   Lock,
-  LogOut,
   Plus,
   Trash2,
   X,
 } from 'lucide-react';
-import { ADMIN_EMAIL, auth, googleProvider } from '../firebase.ts';
 import {
   deletePosterInDb,
   deleteServiceInDb,
@@ -31,8 +27,6 @@ interface AdminPanelProps {
   open: boolean;
   storeData: StoreData;
   dbInitialized: boolean;
-  currentUser: User | null;
-  isAuthorizedAdmin: boolean;
   onClose: () => void;
   onLock: () => void;
 }
@@ -72,8 +66,6 @@ export function AdminPanel({
   open,
   storeData,
   dbInitialized,
-  currentUser,
-  isAuthorizedAdmin,
   onClose,
   onLock,
 }: AdminPanelProps) {
@@ -87,7 +79,6 @@ export function AdminPanel({
   const [settingsDraft, setSettingsDraft] = useState(storeData.settings);
   const [statusMessage, setStatusMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [saving, setSaving] = useState(false);
-  const [authBusy, setAuthBusy] = useState(false);
 
   useEffect(() => {
     setSettingsDraft(storeData.settings);
@@ -100,11 +91,7 @@ export function AdminPanel({
     setTimeout(() => setStatusMessage(null), 4000);
   };
 
-  const ensureInitializedThenRun = async (action: () => Promise<void>, successText: string) => {
-    if (!isAuthorizedAdmin) {
-      notify('error', `Please sign in with Google (${ADMIN_EMAIL}) first to publish live changes.`);
-      return;
-    }
+  const ensureInitializedThenRun = async (action: () => Promise<void>, successText: string): Promise<boolean> => {
     setSaving(true);
     try {
       if (!dbInitialized) {
@@ -112,44 +99,11 @@ export function AdminPanel({
       }
       await action();
       notify('success', successText);
+      return true;
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Database save failed.';
-      notify('error', msg.includes('Missing or insufficient permissions') ? 'Admin Google sign-in required.' : 'Could not save to cloud database.');
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const handleGoogleSignIn = async () => {
-    setAuthBusy(true);
-    try {
-      await signInWithPopup(auth, googleProvider);
-      notify('success', 'Signed in with Google.');
-    } catch (err) {
-      notify('error', err instanceof Error ? err.message : 'Google sign-in cancelled.');
-    } finally {
-      setAuthBusy(false);
-    }
-  };
-
-  const handleGoogleSignOut = async () => {
-    setAuthBusy(true);
-    try {
-      await signOut(auth);
-      notify('success', 'Signed out.');
-    } finally {
-      setAuthBusy(false);
-    }
-  };
-
-  const handleSeedNow = async () => {
-    if (!isAuthorizedAdmin) return;
-    setSaving(true);
-    try {
-      await seedInitialStoreToDb(storeData);
-      notify('success', 'Starter catalog published to live database.');
-    } catch {
-      notify('error', 'Failed to publish starter catalog.');
+      notify('error', msg.includes('Missing or insufficient permissions') ? 'Firestore rules blocked this write.' : 'Could not save to Firestore database.');
+      return false;
     } finally {
       setSaving(false);
     }
@@ -216,12 +170,12 @@ export function AdminPanel({
       priceList: cleanedPriceList,
     };
 
-    await ensureInitializedThenRun(
+    const ok = await ensureInitializedThenRun(
       () => upsertServiceInDb(cleanedService, isNewService),
-      isNewService ? 'Service added to live database.' : 'Service updated in live database.',
+      isNewService ? 'Service added to Firestore.' : 'Service updated in Firestore.',
     );
 
-    if (isAuthorizedAdmin) {
+    if (ok) {
       setEditingService(null);
       setIsNewService(false);
     }
@@ -230,7 +184,7 @@ export function AdminPanel({
   const handleDeleteService = async (serviceId: string) => {
     await ensureInitializedThenRun(
       () => deleteServiceInDb(serviceId),
-      'Service deleted from live database.',
+      'Service deleted from Firestore.',
     );
   };
 
@@ -261,12 +215,12 @@ export function AdminPanel({
       ctaLabel: editingPoster.ctaLabel.trim() || 'Book Offer',
     };
 
-    await ensureInitializedThenRun(
+    const ok = await ensureInitializedThenRun(
       () => upsertPosterInDb(cleanedPoster, isNewPoster),
-      isNewPoster ? 'Poster added to live database.' : 'Poster updated in live database.',
+      isNewPoster ? 'Poster added to Firestore.' : 'Poster updated in Firestore.',
     );
 
-    if (isAuthorizedAdmin) {
+    if (ok) {
       setEditingPoster(null);
       setIsNewPoster(false);
     }
@@ -282,7 +236,7 @@ export function AdminPanel({
   const handleDeletePoster = async (posterId: string) => {
     await ensureInitializedThenRun(
       () => deletePosterInDb(posterId),
-      'Poster deleted from live database.',
+      'Poster deleted from Firestore.',
     );
   };
 
@@ -291,7 +245,7 @@ export function AdminPanel({
     e.preventDefault();
     await ensureInitializedThenRun(
       () => saveSettingsInDb(settingsDraft),
-      'Store settings saved to live database.',
+      'Store settings saved to Firestore.',
     );
   };
 
@@ -315,8 +269,9 @@ export function AdminPanel({
               <h2 className="font-display text-base font-bold text-zinc-900">
                 Admin Control Panel
               </h2>
-              <p className="text-xs text-zinc-500">
-                Live cloud database sync for all visitors across devices
+              <p className="text-xs text-zinc-500 flex items-center gap-1.5">
+                <Database className="w-3.5 h-3.5 text-[#0F766E]" />
+                <span>Connected to Firestore · All edits sync live across devices</span>
               </p>
             </div>
           </div>
@@ -338,60 +293,6 @@ export function AdminPanel({
             >
               <X className="w-5 h-5" />
             </button>
-          </div>
-        </div>
-
-        {/* Cloud Database Connection Banner */}
-        <div className="px-6 py-3 border-b border-zinc-200 bg-zinc-50/70 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shrink-0">
-          <div className="flex items-center gap-2.5 text-xs">
-            <Database className="w-4 h-4 text-[#0F766E] shrink-0" />
-            {!currentUser ? (
-              <span className="text-zinc-700">
-                Sign in with Google (<strong className="font-mono">{ADMIN_EMAIL}</strong>) to save changes to the live database.
-              </span>
-            ) : isAuthorizedAdmin ? (
-              <span className="text-zinc-700">
-                Connected as <strong className="text-zinc-900">{currentUser.email}</strong>
-                {!dbInitialized && ' · Starter catalog ready to publish'}
-              </span>
-            ) : (
-              <span className="text-red-700 font-medium">
-                Signed in as {currentUser.email}. Only {ADMIN_EMAIL} can publish live changes.
-              </span>
-            )}
-          </div>
-
-          <div className="flex items-center gap-2 shrink-0">
-            {isAuthorizedAdmin && !dbInitialized && (
-              <button
-                type="button"
-                disabled={saving}
-                onClick={handleSeedNow}
-                className="px-3 py-1.5 text-xs font-semibold text-white bg-[#18181B] hover:bg-[#0F766E] rounded-lg cursor-pointer disabled:opacity-60"
-              >
-                Publish Starter Catalog
-              </button>
-            )}
-            {!currentUser ? (
-              <button
-                type="button"
-                disabled={authBusy}
-                onClick={handleGoogleSignIn}
-                className="px-3.5 py-1.5 text-xs font-semibold text-white bg-[#0F766E] hover:bg-[#0D5F58] rounded-lg cursor-pointer disabled:opacity-60"
-              >
-                {authBusy ? 'Signing in...' : 'Sign in with Google'}
-              </button>
-            ) : (
-              <button
-                type="button"
-                disabled={authBusy}
-                onClick={handleGoogleSignOut}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-zinc-700 bg-white border border-zinc-200 hover:bg-zinc-100 rounded-lg cursor-pointer"
-              >
-                <LogOut className="w-3.5 h-3.5" />
-                <span>Sign Out</span>
-              </button>
-            )}
           </div>
         </div>
 
