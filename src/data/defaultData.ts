@@ -16,6 +16,15 @@ export const DEFAULT_STORE_DATA: StoreData = {
       image: '/src/assets/images/poster_home_offer_1795698576892.jpg',
       active: true,
     },
+    {
+      id: 'poster-express-plumbing-electric',
+      title: 'Same-Day Plumbing & Electrical Visit',
+      subtitle: 'Tap leakage, switchboard repair & fan installation across Aurangabad with upfront rate cards.',
+      ctaLabel: 'Book Technician',
+      categoryFilter: 'Plumbing',
+      image: '/src/assets/images/service_plumbing_1795698575213.jpg',
+      active: true,
+    },
   ],
   services: [
     {

@@ -302,7 +302,7 @@ export function AdminPanel({
             {(
               [
                 { id: 'services', label: `Services (${storeData.services.length})` },
-                { id: 'posters', label: `Floating Posters (${storeData.posters.length})` },
+                { id: 'posters', label: `Banner Posters (${storeData.posters.length})` },
                 { id: 'settings', label: 'Store Settings' },
               ] as const
             ).map((tab) => (

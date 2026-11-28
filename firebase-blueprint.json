@@ -153,40 +153,20 @@
         "singleVisitFeePerOrder",
         "updatedAt"
       ]
-    },
-    "AdminUser": {
-      "title": "AdminUser",
-      "description": "Authorized admin record keyed by Firebase Auth UID.",
-      "type": "object",
-      "properties": {
-        "email": {
-          "type": "string",
-          "maxLength": 200
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time"
-        }
-      },
-      "required": ["email", "createdAt"]
     }
   },
   "firestore": {
     "/services/{serviceId}": {
       "schema": { "$ref": "#/entities/Service" },
-      "description": "Publicly readable home service catalog; admin-only create, update, and delete."
+      "description": "Publicly readable home service catalog with schema-enforced writes."
     },
     "/posters/{posterId}": {
       "schema": { "$ref": "#/entities/Poster" },
-      "description": "Publicly readable promotional floating posters; admin-only create, update, and delete."
+      "description": "Publicly readable promotional floating posters with schema-enforced writes."
     },
     "/settings/{settingId}": {
       "schema": { "$ref": "#/entities/StoreSettings" },
       "description": "Storefront WhatsApp and visiting charge settings document (/settings/store)."
-    },
-    "/admins/{userId}": {
-      "schema": { "$ref": "#/entities/AdminUser" },
-      "description": "Admin authorization lookup documents."
     }
   }
 }

@@ -7,7 +7,7 @@ interface AdminLockModalProps {
   onUnlock: () => void;
 }
 
-const ADMIN_PASSWORD = 'Admin@2026';
+const ADMIN_PASSWORD = '2009';
 
 export function AdminLockModal({ open, onClose, onUnlock }: AdminLockModalProps) {
   const [password, setPassword] = useState('');
@@ -53,7 +53,7 @@ export function AdminLockModal({ open, onClose, onUnlock }: AdminLockModalProps)
               <h2 id="admin-password-title" className="font-display text-base font-bold text-zinc-900">
                 Admin Access
               </h2>
-              <p className="text-xs text-zinc-500">Enter admin password to manage services</p>
+              <p className="text-xs text-zinc-500">Enter 4-digit admin passkey</p>
             </div>
           </div>
           <button
@@ -75,16 +75,17 @@ export function AdminLockModal({ open, onClose, onUnlock }: AdminLockModalProps)
 
           <div>
             <label htmlFor="admin-password-input" className="sr-only">
-              Admin Password
+              Admin Passkey
             </label>
             <input
               id="admin-password-input"
               type="password"
+              inputMode="numeric"
               autoFocus
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              placeholder="Enter admin password"
-              className="w-full px-4 py-3 text-sm font-mono border border-zinc-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#0F766E] focus:border-transparent"
+              placeholder="Enter passkey"
+              className="w-full px-4 py-3 text-center text-lg font-mono tracking-[0.35em] border border-zinc-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#0F766E] focus:border-transparent"
             />
           </div>
 

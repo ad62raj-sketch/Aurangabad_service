@@ -3,8 +3,8 @@ import { ArrowRight, Lock, Search, ShoppingBag } from 'lucide-react';
 import { AdminLockModal } from './components/AdminLockModal.tsx';
 import { AdminPanel } from './components/AdminPanel.tsx';
 import { CartDrawer } from './components/CartDrawer.tsx';
-import { FloatingPoster } from './components/FloatingPoster.tsx';
 import { Header } from './components/Header.tsx';
+import { PosterCarousel } from './components/PosterCarousel.tsx';
 import { ResilientImage } from './components/ResilientImage.tsx';
 import { ServiceCard } from './components/ServiceCard.tsx';
 import { ServiceDetailModal } from './components/ServiceDetailModal.tsx';
@@ -183,79 +183,91 @@ export default function App() {
       />
 
       <main className="flex-1">
-        {/* Hero Section */}
-        <section className="border-b border-zinc-200 bg-white">
-          <div className="max-w-6xl mx-auto px-4 sm:px-6 py-10 lg:py-14">
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-stretch">
-              <div className="lg:col-span-6 flex flex-col justify-center space-y-5">
-                <div className="inline-block w-fit bg-zinc-50 border border-zinc-200 rounded-xl p-2.5">
-                  <img
-                    src="/assets/aistudio/Screenshot_2026_0927_113853_f7dc6904.png"
-                    alt="Aurangabad Service"
-                    className="h-14 sm:h-16 w-auto object-contain rounded-lg"
-                  />
-                </div>
+        {/* Full-Width Hero Banner with Background Video & Large Logo */}
+        <section className="relative w-full overflow-hidden border-b border-zinc-200 bg-zinc-950">
+          {/* Background Home Service Video */}
+          <video
+            autoPlay
+            muted
+            loop
+            playsInline
+            preload="auto"
+            poster="/src/assets/images/hero_home_services_1795698575380.jpg"
+            aria-hidden="true"
+            className="absolute inset-0 w-full h-full object-cover"
+          >
+            <source src="/assets/home-service-hero.mp4" type="video/mp4" />
+          </video>
 
-                <h1 className="font-display text-3xl sm:text-4xl lg:text-[2.75rem] font-bold tracking-tight text-zinc-900 leading-[1.12] [text-wrap:balance]">
-                  Reliable Plumbing, Electric &amp; Home Cleaning in Aurangabad
-                </h1>
+          {/* Contrast Scrim */}
+          <div className="absolute inset-0 bg-gradient-to-b from-black/65 via-black/55 to-black/75" />
 
-                <p className="text-base text-zinc-600 leading-relaxed max-w-xl">
-                  Browse fixed discounted service packages, check transparent rate cards and visiting charges upfront, add to your cart, and confirm your technician visit directly on WhatsApp.
-                </p>
-
-                <div className="flex flex-wrap items-center gap-3 pt-1">
-                  <a
-                    href="#services"
-                    className="inline-flex items-center gap-2 px-5 py-3 text-sm font-semibold text-white bg-[#0F766E] hover:bg-[#0D5F58] rounded-xl transition-colors whitespace-nowrap"
-                  >
-                    <span>Browse Services</span>
-                    <ArrowRight className="w-4 h-4" />
-                  </a>
-                  <button
-                    type="button"
-                    onClick={() => setCartOpen(true)}
-                    className="inline-flex items-center gap-2 px-5 py-3 text-sm font-semibold text-zinc-800 bg-zinc-100 hover:bg-zinc-200 rounded-xl transition-colors whitespace-nowrap cursor-pointer"
-                  >
-                    <ShoppingBag className="w-4 h-4" />
-                    <span>View Cart ({totalCartItems})</span>
-                  </button>
-                </div>
-              </div>
-
-              <div className="lg:col-span-6">
-                <div className="h-64 sm:h-80 lg:h-full min-h-[300px] rounded-2xl overflow-hidden bg-zinc-100 border border-zinc-200">
-                  <ResilientImage
-                    src="/src/assets/images/hero_home_services_1795698575380.jpg"
-                    alt="Clean modern home interior maintained by Aurangabad Service"
-                    className="w-full h-full object-cover"
-                  />
-                </div>
-              </div>
+          {/* Foreground Full-Width Content with Prominent Large Logo */}
+          <div className="relative z-10 w-full max-w-6xl mx-auto px-4 sm:px-6 py-14 sm:py-20 lg:py-24 flex flex-col items-center text-center">
+            <div className="w-full max-w-2xl bg-white/95 backdrop-blur-sm rounded-2xl p-4 sm:p-6 shadow-2xl border border-white/30 mb-8">
+              <img
+                src="/assets/aistudio/Screenshot_2026_0927_113853_f7dc6904.png"
+                alt="Aurangabad Service"
+                className="w-full h-24 sm:h-32 md:h-36 object-contain mx-auto"
+              />
             </div>
 
-            {/* 4-Column Service Promise Strip */}
-            <div className="mt-10 pt-8 border-t border-zinc-200 grid grid-cols-2 lg:grid-cols-4 gap-6">
-              <div>
-                <p className="font-display text-sm font-bold text-zinc-900">Same-Day Visit</p>
-                <p className="text-xs text-zinc-500 mt-1">Fast technician dispatch across Aurangabad city</p>
-              </div>
-              <div>
-                <p className="font-display text-sm font-bold text-zinc-900">Transparent Rate Cards</p>
-                <p className="text-xs text-zinc-500 mt-1">Cut original prices &amp; itemized task price lists</p>
-              </div>
-              <div>
-                <p className="font-display text-sm font-bold text-zinc-900">Upfront Visiting Fee</p>
-                <p className="text-xs text-zinc-500 mt-1 tabular-nums">
-                  Standard visit charge ₹{storeData.settings.defaultVisitingCharge} shown clearly
-                </p>
-              </div>
-              <div>
-                <p className="font-display text-sm font-bold text-zinc-900">Direct WhatsApp Booking</p>
-                <p className="text-xs text-zinc-500 mt-1 tabular-nums">
-                  Instant order summary sent to {storeData.settings.whatsappNumber}
-                </p>
-              </div>
+            <h1 className="font-display text-3xl sm:text-4xl lg:text-5xl font-bold tracking-tight text-white leading-[1.12] max-w-3xl [text-wrap:balance]">
+              Reliable Plumbing, Electric &amp; Home Cleaning in Aurangabad
+            </h1>
+
+            <p className="text-sm sm:text-base text-zinc-200 leading-relaxed max-w-2xl mt-4">
+              Browse fixed discounted service packages, check transparent rate cards and visiting charges upfront, add to your cart, and confirm your technician visit directly on WhatsApp.
+            </p>
+
+            <div className="flex flex-wrap items-center justify-center gap-3.5 mt-7">
+              <a
+                href="#services"
+                className="inline-flex items-center gap-2 px-6 py-3 text-sm font-semibold text-white bg-[#0F766E] hover:bg-[#0D5F58] rounded-xl transition-colors whitespace-nowrap shadow-lg"
+              >
+                <span>Browse Services</span>
+                <ArrowRight className="w-4 h-4" />
+              </a>
+              <button
+                type="button"
+                onClick={() => setCartOpen(true)}
+                className="inline-flex items-center gap-2 px-6 py-3 text-sm font-semibold text-zinc-900 bg-white hover:bg-zinc-100 rounded-xl transition-colors whitespace-nowrap cursor-pointer shadow-lg"
+              >
+                <ShoppingBag className="w-4 h-4" />
+                <span>View Cart ({totalCartItems})</span>
+              </button>
+            </div>
+          </div>
+        </section>
+
+        {/* Auto-Sliding Posters Banner (2-second interval) */}
+        <PosterCarousel
+          posters={storeData.posters}
+          onSelectCategory={(cat) => setSelectedCategory(cat)}
+        />
+
+        {/* 4-Column Service Promise Strip */}
+        <section className="bg-white border-b border-zinc-200">
+          <div className="max-w-6xl mx-auto px-4 sm:px-6 py-8 grid grid-cols-2 lg:grid-cols-4 gap-6">
+            <div>
+              <p className="font-display text-sm font-bold text-zinc-900">Same-Day Visit</p>
+              <p className="text-xs text-zinc-500 mt-1">Fast technician dispatch across Aurangabad city</p>
+            </div>
+            <div>
+              <p className="font-display text-sm font-bold text-zinc-900">Transparent Rate Cards</p>
+              <p className="text-xs text-zinc-500 mt-1">Cut original prices &amp; itemized task price lists</p>
+            </div>
+            <div>
+              <p className="font-display text-sm font-bold text-zinc-900">Upfront Visiting Fee</p>
+              <p className="text-xs text-zinc-500 mt-1 tabular-nums">
+                Standard visit charge ₹{storeData.settings.defaultVisitingCharge} shown clearly
+              </p>
+            </div>
+            <div>
+              <p className="font-display text-sm font-bold text-zinc-900">Direct WhatsApp Booking</p>
+              <p className="text-xs text-zinc-500 mt-1 tabular-nums">
+                Instant order summary sent to {storeData.settings.whatsappNumber}
+              </p>
             </div>
           </div>
         </section>
@@ -420,12 +432,6 @@ export default function App() {
         <Lock className="w-3.5 h-3.5 text-zinc-600" />
         <span>{passwordUnlocked ? 'Admin Panel' : 'Admin'}</span>
       </button>
-
-      {/* Floating Promotional Poster Banner */}
-      <FloatingPoster
-        posters={storeData.posters}
-        onSelectCategory={(cat) => setSelectedCategory(cat)}
-      />
 
       {/* Rate Card / Service Detail Modal */}
       <ServiceDetailModal
