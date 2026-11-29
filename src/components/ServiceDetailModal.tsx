@@ -5,17 +5,23 @@ import { ResilientImage } from './ResilientImage.tsx';
 interface ServiceDetailModalProps {
   service: ServiceItem | null;
   quantity: number;
+  getSubItemQty: (serviceId: string, priceListItemId: string) => number;
+  totalCartItems: number;
   onClose: () => void;
   onAdd: (serviceId: string) => void;
-  onUpdateQty: (serviceId: string, delta: number) => void;
+  onAddSubItem: (serviceId: string, priceListItemId: string) => void;
+  onUpdateQty: (cartKey: string, delta: number) => void;
   onOpenCart: () => void;
 }
 
 export function ServiceDetailModal({
   service,
   quantity,
+  getSubItemQty,
+  totalCartItems,
   onClose,
   onAdd,
+  onAddSubItem,
   onUpdateQty,
   onOpenCart,
 }: ServiceDetailModalProps) {
@@ -104,17 +110,56 @@ export function ServiceDetailModal({
                     <tr>
                       <th className="px-4 py-2.5">Work / Task Item</th>
                       <th className="px-4 py-2.5 text-right">Rate</th>
+                      <th className="px-4 py-2.5 text-right">Add</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-zinc-100">
-                    {service.priceList.map((row) => (
-                      <tr key={row.id} className="hover:bg-zinc-50/70">
-                        <td className="px-4 py-2.5 text-zinc-800">{row.name}</td>
-                        <td className="px-4 py-2.5 text-right font-mono font-semibold text-zinc-900 tabular-nums">
-                          ₹{row.price}
-                        </td>
-                      </tr>
-                    ))}
+                    {service.priceList.map((row) => {
+                      const subQty = getSubItemQty(service.id, row.id);
+                      const subKey = `${service.id}::${row.id}`;
+                      return (
+                        <tr key={row.id} className="hover:bg-zinc-50/70">
+                          <td className="px-4 py-2.5 text-zinc-800">{row.name}</td>
+                          <td className="px-4 py-2.5 text-right font-mono font-semibold text-zinc-900 tabular-nums whitespace-nowrap">
+                            ₹{row.price}
+                          </td>
+                          <td className="px-4 py-2.5 text-right whitespace-nowrap">
+                            {subQty === 0 ? (
+                              <button
+                                type="button"
+                                onClick={() => onAddSubItem(service.id, row.id)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-white bg-[#0F766E] hover:bg-[#0D5F58] rounded-md transition-colors cursor-pointer"
+                              >
+                                <Plus className="w-3 h-3" />
+                                <span>Add</span>
+                              </button>
+                            ) : (
+                              <div className="inline-flex items-center bg-[#18181B] text-white rounded-md px-1 py-0.5">
+                                <button
+                                  type="button"
+                                  onClick={() => onUpdateQty(subKey, -1)}
+                                  aria-label={`Decrease quantity for ${row.name}`}
+                                  className="p-1 hover:bg-white/15 rounded transition-colors cursor-pointer"
+                                >
+                                  <Minus className="w-3 h-3" />
+                                </button>
+                                <span className="font-mono tabular-nums text-xs font-semibold px-2">
+                                  {subQty}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => onUpdateQty(subKey, 1)}
+                                  aria-label={`Increase quantity for ${row.name}`}
+                                  className="p-1 hover:bg-white/15 rounded transition-colors cursor-pointer"
+                                >
+                                  <Plus className="w-3 h-3" />
+                                </button>
+                              </div>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -122,7 +167,7 @@ export function ServiceDetailModal({
           </div>
         </div>
 
-        <div className="px-6 py-4 border-t border-zinc-200 bg-zinc-50 flex items-center justify-between gap-4">
+        <div className="px-6 py-4 border-t border-zinc-200 bg-zinc-50 flex flex-wrap items-center justify-between gap-3">
           {quantity === 0 ? (
             <button
               type="button"
@@ -130,40 +175,41 @@ export function ServiceDetailModal({
               className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-semibold text-white bg-[#0F766E] hover:bg-[#0D5F58] rounded-lg transition-colors cursor-pointer"
             >
               <ShoppingBag className="w-4 h-4" />
-              <span>Add to Cart — ₹{service.discountPrice}</span>
+              <span>Add Package — ₹{service.discountPrice}</span>
             </button>
           ) : (
-            <div className="flex items-center gap-3 w-full sm:w-auto">
-              <div className="inline-flex items-center bg-[#18181B] text-white rounded-lg px-2 py-1.5">
-                <button
-                  type="button"
-                  onClick={() => onUpdateQty(service.id, -1)}
-                  className="p-1.5 hover:bg-white/15 rounded transition-colors cursor-pointer"
-                  aria-label="Decrease quantity"
-                >
-                  <Minus className="w-4 h-4" />
-                </button>
-                <span className="font-mono tabular-nums text-sm font-semibold px-3">{quantity}</span>
-                <button
-                  type="button"
-                  onClick={() => onUpdateQty(service.id, 1)}
-                  className="p-1.5 hover:bg-white/15 rounded transition-colors cursor-pointer"
-                  aria-label="Increase quantity"
-                >
-                  <Plus className="w-4 h-4" />
-                </button>
-              </div>
+            <div className="inline-flex items-center bg-[#18181B] text-white rounded-lg px-2 py-1.5">
               <button
                 type="button"
-                onClick={() => {
-                  onClose();
-                  onOpenCart();
-                }}
-                className="flex-1 sm:flex-initial px-5 py-2.5 text-sm font-semibold text-white bg-[#0F766E] hover:bg-[#0D5F58] rounded-lg transition-colors cursor-pointer"
+                onClick={() => onUpdateQty(service.id, -1)}
+                className="p-1.5 hover:bg-white/15 rounded transition-colors cursor-pointer"
+                aria-label="Decrease quantity"
               >
-                Go to Cart
+                <Minus className="w-4 h-4" />
+              </button>
+              <span className="font-mono tabular-nums text-sm font-semibold px-3">{quantity}</span>
+              <button
+                type="button"
+                onClick={() => onUpdateQty(service.id, 1)}
+                className="p-1.5 hover:bg-white/15 rounded transition-colors cursor-pointer"
+                aria-label="Increase quantity"
+              >
+                <Plus className="w-4 h-4" />
               </button>
             </div>
+          )}
+
+          {totalCartItems > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                onOpenCart();
+              }}
+              className="flex-1 sm:flex-initial px-5 py-2.5 text-sm font-semibold text-white bg-[#0F766E] hover:bg-[#0D5F58] rounded-lg transition-colors cursor-pointer ml-auto"
+            >
+              Go to Cart ({totalCartItems})
+            </button>
           )}
         </div>
       </div>

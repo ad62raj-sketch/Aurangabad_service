@@ -1,17 +1,30 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowRight, Check, Lock, Search, ShoppingBag, X } from 'lucide-react';
+import {
+  ArrowRight,
+  Check,
+  Lock,
+  Minus,
+  Plus,
+  Search,
+  ShoppingBag,
+  Wrench,
+  X,
+} from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { AdminLockModal } from './components/AdminLockModal.tsx';
 import { AdminPanel } from './components/AdminPanel.tsx';
 import { CartDrawer } from './components/CartDrawer.tsx';
+import { CustomServiceModal } from './components/CustomServiceModal.tsx';
 import { Header } from './components/Header.tsx';
 import { PosterCarousel } from './components/PosterCarousel.tsx';
+import { RateCardAddonsModal } from './components/RateCardAddonsModal.tsx';
+import { ResilientImage } from './components/ResilientImage.tsx';
 import { ServiceCard } from './components/ServiceCard.tsx';
 import { ServiceDetailModal } from './components/ServiceDetailModal.tsx';
 import { DEFAULT_STORE_DATA } from './data/defaultData.ts';
 import { seedInitialStoreToDb, subscribeToStoreData } from './services/firestoreStore.ts';
 import type { CartEntry, PosterItem, ServiceItem, StoreData, StoreSettings } from './types.ts';
-import { calculateBillSummary } from './utils/whatsapp.ts';
+import { calculateBillSummary, getCartKey } from './utils/whatsapp.ts';
 
 const LOCAL_CART_KEY = 'aurangabad_service_cart_v1';
 
@@ -25,8 +38,19 @@ export default function App() {
     try {
       const saved = localStorage.getItem(LOCAL_CART_KEY);
       if (saved) {
-        const parsed = JSON.parse(saved) as CartEntry[];
-        if (Array.isArray(parsed)) return parsed;
+        const parsed = JSON.parse(saved) as Partial<CartEntry>[];
+        if (Array.isArray(parsed)) {
+          return parsed
+            .filter((item): item is Partial<CartEntry> & { serviceId: string; quantity: number } =>
+              Boolean(item && typeof item.serviceId === 'string' && typeof item.quantity === 'number'),
+            )
+            .map((item) => ({
+              cartKey: item.cartKey || getCartKey(item.serviceId, item.priceListItemId),
+              serviceId: item.serviceId,
+              ...(item.priceListItemId ? { priceListItemId: item.priceListItemId } : {}),
+              quantity: item.quantity,
+            }));
+        }
       }
     } catch {
       // Ignore invalid localStorage cache
@@ -36,16 +60,34 @@ export default function App() {
 
   const [selectedCategory, setSelectedCategory] = useState<string>('All');
   const [searchQuery, setSearchQuery] = useState<string>('');
+  const [searchDropdownOpen, setSearchDropdownOpen] = useState<boolean>(false);
+  const searchContainerRef = useRef<HTMLDivElement | null>(null);
+
   const [cartOpen, setCartOpen] = useState<boolean>(false);
   const [cartPopupVisible, setCartPopupVisible] = useState<boolean>(false);
   const [lastAddedServiceName, setLastAddedServiceName] = useState<string>('');
   const [detailService, setDetailService] = useState<ServiceItem | null>(null);
+  const [addonsServiceId, setAddonsServiceId] = useState<string | null>(null);
+  const [customServiceModalOpen, setCustomServiceModalOpen] = useState<boolean>(false);
 
   // Admin password lock state
   const [lockModalOpen, setLockModalOpen] = useState<boolean>(false);
   const [adminPanelOpen, setAdminPanelOpen] = useState<boolean>(false);
   const [passwordUnlocked, setPasswordUnlocked] = useState<boolean>(false);
   const autoSeededRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    const handleOutsideClick = (event: MouseEvent) => {
+      if (
+        searchContainerRef.current &&
+        !searchContainerRef.current.contains(event.target as Node)
+      ) {
+        setSearchDropdownOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutsideClick);
+    return () => document.removeEventListener('mousedown', handleOutsideClick);
+  }, []);
 
   // Subscribe to real-time Firestore collections
   useEffect(() => {
@@ -131,6 +173,23 @@ export default function App() {
     });
   }, [storeData.services, selectedCategory, searchQuery]);
 
+  const searchRecommendations = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return storeData.services.slice(0, 6);
+    return storeData.services.filter(
+      (svc) =>
+        svc.name.toLowerCase().includes(q) ||
+        svc.description.toLowerCase().includes(q) ||
+        svc.category.toLowerCase().includes(q) ||
+        svc.priceList.some((item) => item.name.toLowerCase().includes(q)),
+    );
+  }, [storeData.services, searchQuery]);
+
+  const addonsService = useMemo(
+    () => (addonsServiceId ? storeData.services.find((s) => s.id === addonsServiceId) ?? null : null),
+    [addonsServiceId, storeData.services],
+  );
+
   const totalCartItems = useMemo(
     () => cart.reduce((sum, entry) => sum + entry.quantity, 0),
     [cart],
@@ -148,40 +207,70 @@ export default function App() {
   }, [totalCartItems]);
 
   const getCartQty = (serviceId: string): number =>
-    cart.find((c) => c.serviceId === serviceId)?.quantity ?? 0;
+    cart.find((c) => c.cartKey === getCartKey(serviceId))?.quantity ?? 0;
 
-  const handleAddToCart = (serviceId: string) => {
+  const getSubItemQty = (serviceId: string, priceListItemId: string): number =>
+    cart.find((c) => c.cartKey === getCartKey(serviceId, priceListItemId))?.quantity ?? 0;
+
+  const handleAddToCart = (serviceId: string, openAddonsPrompt = true) => {
     const addedSvc = storeData.services.find((s) => s.id === serviceId);
+    const key = getCartKey(serviceId);
     setCart((prev) => {
-      const existing = prev.find((c) => c.serviceId === serviceId);
+      const existing = prev.find((c) => c.cartKey === key);
       if (existing) {
         return prev.map((c) =>
-          c.serviceId === serviceId ? { ...c, quantity: c.quantity + 1 } : c,
+          c.cartKey === key ? { ...c, quantity: c.quantity + 1 } : c,
         );
       }
-      return [...prev, { serviceId, quantity: 1 }];
+      return [...prev, { cartKey: key, serviceId, quantity: 1 }];
     });
     setLastAddedServiceName(addedSvc?.name ?? 'Service');
     setCartPopupVisible(true);
+
+    if (openAddonsPrompt && addedSvc && addedSvc.priceList.length > 0) {
+      setAddonsServiceId(addedSvc.id);
+    }
   };
 
-  const handleUpdateCartQty = (serviceId: string, delta: number) => {
-    const updatedSvc = storeData.services.find((s) => s.id === serviceId);
+  const handleAddSubItemToCart = (serviceId: string, priceListItemId: string) => {
+    const parentSvc = storeData.services.find((s) => s.id === serviceId);
+    const subItem = parentSvc?.priceList.find((p) => p.id === priceListItemId);
+    const key = getCartKey(serviceId, priceListItemId);
+    setCart((prev) => {
+      const existing = prev.find((c) => c.cartKey === key);
+      if (existing) {
+        return prev.map((c) =>
+          c.cartKey === key ? { ...c, quantity: c.quantity + 1 } : c,
+        );
+      }
+      return [...prev, { cartKey: key, serviceId, priceListItemId, quantity: 1 }];
+    });
+    setLastAddedServiceName(subItem?.name ?? parentSvc?.name ?? 'Service');
+    setCartPopupVisible(true);
+  };
+
+  const handleUpdateCartQty = (cartKey: string, delta: number) => {
     setCart((prev) =>
       prev
         .map((c) =>
-          c.serviceId === serviceId ? { ...c, quantity: c.quantity + delta } : c,
+          c.cartKey === cartKey ? { ...c, quantity: c.quantity + delta } : c,
         )
         .filter((c) => c.quantity > 0),
     );
     if (delta > 0) {
-      setLastAddedServiceName(updatedSvc?.name ?? 'Service');
+      const entry = cart.find((c) => c.cartKey === cartKey);
+      const svc = entry ? storeData.services.find((s) => s.id === entry.serviceId) : undefined;
+      const subItem =
+        entry?.priceListItemId && svc
+          ? svc.priceList.find((p) => p.id === entry.priceListItemId)
+          : undefined;
+      setLastAddedServiceName(subItem?.name ?? svc?.name ?? 'Service');
       setCartPopupVisible(true);
     }
   };
 
-  const handleRemoveFromCart = (serviceId: string) => {
-    setCart((prev) => prev.filter((c) => c.serviceId !== serviceId));
+  const handleRemoveFromCart = (cartKey: string) => {
+    setCart((prev) => prev.filter((c) => c.cartKey !== cartKey));
   };
 
   const handleClearCart = () => {
@@ -307,57 +396,230 @@ export default function App() {
               </p>
             </div>
 
-            {/* Search Input */}
-            <div className="relative w-full md:w-72">
-              <Search className="w-4 h-4 text-zinc-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <input
-                type="search"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search tap, fan, cleaning..."
-                aria-label="Search services"
-                className="w-full pl-10 pr-4 py-2.5 text-sm bg-white border border-zinc-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#0F766E] focus:border-transparent"
-              />
+            {/* Search Bar with Clickable Search Button & Live Recommendations Dropdown */}
+            <div ref={searchContainerRef} className="relative w-full md:w-96 z-30">
+              <div className="flex items-center bg-white border border-zinc-300 rounded-xl shadow-xs focus-within:ring-2 focus-within:ring-[#0F766E] focus-within:border-transparent overflow-hidden">
+                <input
+                  type="search"
+                  value={searchQuery}
+                  onFocus={() => setSearchDropdownOpen(true)}
+                  onChange={(e) => {
+                    setSearchQuery(e.target.value);
+                    setSearchDropdownOpen(true);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape') setSearchDropdownOpen(false);
+                  }}
+                  placeholder="Search tap, fan, cleaning..."
+                  aria-label="Search services"
+                  className="flex-1 min-w-0 pl-4 pr-2 py-2.5 text-sm bg-transparent focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => setSearchDropdownOpen((prev) => !prev)}
+                  aria-label="Search services button"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2.5 text-xs font-semibold text-white bg-[#0F766E] hover:bg-[#0D5F58] transition-colors shrink-0 cursor-pointer"
+                >
+                  <Search className="w-3.5 h-3.5" />
+                  <span>Search</span>
+                </button>
+              </div>
+
+              {searchDropdownOpen && (
+                <div className="absolute left-0 right-0 top-full mt-2 bg-white border border-zinc-200 rounded-2xl shadow-2xl overflow-hidden">
+                  <div className="px-4 py-2.5 bg-zinc-50 border-b border-zinc-200 flex items-center justify-between">
+                    <span className="text-xs font-semibold text-zinc-600">
+                      {searchQuery.trim()
+                        ? `Matching Services (${searchRecommendations.length})`
+                        : 'Recommended Services'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setSearchDropdownOpen(false)}
+                      aria-label="Close recommendations"
+                      className="text-zinc-400 hover:text-zinc-700 p-0.5 cursor-pointer"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+
+                  <div className="max-h-72 overflow-y-auto divide-y divide-zinc-100">
+                    {searchRecommendations.length === 0 ? (
+                      <div className="px-4 py-5 text-center space-y-1">
+                        <p className="text-sm font-semibold text-zinc-900">
+                          No matching service found for &ldquo;{searchQuery}&rdquo;
+                        </p>
+                        <p className="text-xs text-zinc-500">
+                          Use &ldquo;Book Your Own Service&rdquo; below to request it on WhatsApp.
+                        </p>
+                      </div>
+                    ) : (
+                      searchRecommendations.map((svc) => {
+                        const qty = getCartQty(svc.id);
+                        return (
+                          <div
+                            key={svc.id}
+                            className="px-3.5 py-2.5 flex items-center justify-between gap-3 hover:bg-zinc-50 transition-colors"
+                          >
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSearchDropdownOpen(false);
+                                setDetailService(svc);
+                              }}
+                              className="flex items-center gap-3 min-w-0 text-left flex-1 cursor-pointer"
+                            >
+                              <div className="w-11 h-11 rounded-lg overflow-hidden bg-zinc-100 shrink-0">
+                                <ResilientImage
+                                  src={svc.image}
+                                  alt={svc.name}
+                                  className="w-full h-full object-cover"
+                                />
+                              </div>
+                              <div className="min-w-0">
+                                <p className="text-sm font-semibold text-zinc-900 truncate">
+                                  {svc.name}
+                                </p>
+                                <p className="text-xs text-zinc-500 truncate tabular-nums">
+                                  {svc.category} ·{' '}
+                                  <span className="font-mono font-semibold text-zinc-800">
+                                    ₹{svc.discountPrice}
+                                  </span>
+                                  {svc.priceList.length > 0 && (
+                                    <span> · {svc.priceList.length} Rate Card tasks</span>
+                                  )}
+                                </p>
+                              </div>
+                            </button>
+
+                            {qty === 0 ? (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setSearchDropdownOpen(false);
+                                  handleAddToCart(svc.id, true);
+                                }}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-white bg-[#0F766E] hover:bg-[#0D5F58] rounded-lg transition-colors shrink-0 cursor-pointer"
+                              >
+                                <Plus className="w-3.5 h-3.5" />
+                                <span>Add</span>
+                              </button>
+                            ) : (
+                              <div className="inline-flex items-center bg-[#18181B] text-white rounded-lg px-1 py-0.5 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() => handleUpdateCartQty(svc.id, -1)}
+                                  aria-label={`Decrease quantity for ${svc.name}`}
+                                  className="p-1 hover:bg-white/15 rounded cursor-pointer"
+                                >
+                                  <Minus className="w-3 h-3" />
+                                </button>
+                                <span className="font-mono tabular-nums text-xs font-semibold px-2">
+                                  {qty}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => handleUpdateCartQty(svc.id, 1)}
+                                  aria-label={`Increase quantity for ${svc.name}`}
+                                  className="p-1 hover:bg-white/15 rounded cursor-pointer"
+                                >
+                                  <Plus className="w-3 h-3" />
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+
+                  {/* Book Your Own Service Pop-up Trigger */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSearchDropdownOpen(false);
+                      setCustomServiceModalOpen(true);
+                    }}
+                    className="w-full px-4 py-3 bg-emerald-50 hover:bg-emerald-100/90 border-t border-emerald-200 flex items-center justify-between gap-3 text-left transition-colors cursor-pointer"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <div className="w-8 h-8 rounded-lg bg-[#0F766E] text-white flex items-center justify-center shrink-0">
+                        <Wrench className="w-4 h-4" />
+                      </div>
+                      <div className="min-w-0">
+                        <p className="text-xs font-bold text-[#0F766E]">
+                          Book Your Own Service
+                        </p>
+                        <p className="text-[11px] text-zinc-600 truncate">
+                          Can&apos;t find it? Enter service &amp; details for WhatsApp
+                        </p>
+                      </div>
+                    </div>
+                    <ArrowRight className="w-4 h-4 text-[#0F766E] shrink-0" />
+                  </button>
+                </div>
+              )}
             </div>
           </div>
 
-          {/* Interactive Category Filter Bar */}
-          <div className="flex items-center gap-1.5 p-1 bg-zinc-100 rounded-xl w-fit max-w-full overflow-x-auto">
-            {categories.map((cat) => (
-              <button
-                key={cat}
-                type="button"
-                onClick={() => setSelectedCategory(cat)}
-                className={`px-4 py-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                  selectedCategory.toLowerCase() === cat.toLowerCase()
-                    ? 'bg-white text-zinc-900 shadow-sm'
-                    : 'text-zinc-600 hover:text-zinc-900'
-                }`}
-              >
-                {cat === 'All' ? 'All Services' : cat}
-              </button>
-            ))}
+          {/* Interactive Category Filter Bar + Book Your Own Service Button */}
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-1.5 p-1 bg-zinc-100 rounded-xl w-fit max-w-full overflow-x-auto">
+              {categories.map((cat) => (
+                <button
+                  key={cat}
+                  type="button"
+                  onClick={() => setSelectedCategory(cat)}
+                  className={`px-4 py-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    selectedCategory.toLowerCase() === cat.toLowerCase()
+                      ? 'bg-white text-zinc-900 shadow-sm'
+                      : 'text-zinc-600 hover:text-zinc-900'
+                  }`}
+                >
+                  {cat === 'All' ? 'All Services' : cat}
+                </button>
+              ))}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setCustomServiceModalOpen(true)}
+              className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-[#0F766E] bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-xl transition-colors whitespace-nowrap cursor-pointer"
+            >
+              <Wrench className="w-3.5 h-3.5" />
+              <span>Book Your Own Service</span>
+            </button>
           </div>
 
           {/* 3-Column Service Grid */}
           {filteredServices.length === 0 ? (
-            <div className="bg-white border border-zinc-200 rounded-2xl p-12 text-center space-y-3">
+            <div className="bg-white border border-zinc-200 rounded-2xl p-12 text-center space-y-4">
               <p className="font-display text-base font-semibold text-zinc-900">
                 No services found matching your filter
               </p>
-              <p className="text-sm text-zinc-500">
-                Try clearing your search or switching back to All Services.
+              <p className="text-sm text-zinc-500 max-w-md mx-auto">
+                Try clearing your search or send us a custom request using Book Your Own Service.
               </p>
-              <button
-                type="button"
-                onClick={() => {
-                  setSelectedCategory('All');
-                  setSearchQuery('');
-                }}
-                className="px-4 py-2 text-xs font-semibold text-white bg-[#18181B] rounded-lg cursor-pointer"
-              >
-                Show All Services
-              </button>
+              <div className="flex flex-wrap items-center justify-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedCategory('All');
+                    setSearchQuery('');
+                  }}
+                  className="px-4 py-2.5 text-xs font-semibold text-white bg-[#18181B] rounded-lg cursor-pointer"
+                >
+                  Show All Services
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCustomServiceModalOpen(true)}
+                  className="inline-flex items-center gap-1.5 px-4 py-2.5 text-xs font-semibold text-white bg-[#0F766E] hover:bg-[#0D5F58] rounded-lg cursor-pointer"
+                >
+                  <Wrench className="w-3.5 h-3.5" />
+                  <span>Book Your Own Service</span>
+                </button>
+              </div>
             </div>
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
@@ -366,7 +628,7 @@ export default function App() {
                   key={service.id}
                   service={service}
                   quantity={getCartQty(service.id)}
-                  onAdd={handleAddToCart}
+                  onAdd={(id) => handleAddToCart(id, true)}
                   onUpdateQty={handleUpdateCartQty}
                   onViewDetails={(svc) => setDetailService(svc)}
                 />
@@ -456,6 +718,23 @@ export default function App() {
         <span>{passwordUnlocked ? 'Admin Panel' : 'Admin'}</span>
       </button>
 
+      {/* Bottom-Right Corner Floating "Book Your Own Service" Pop-up */}
+      {!cartOpen &&
+        !adminPanelOpen &&
+        !lockModalOpen &&
+        !detailService &&
+        !addonsService &&
+        !customServiceModalOpen && (
+          <button
+            type="button"
+            onClick={() => setCustomServiceModalOpen(true)}
+            className="fixed bottom-4 right-4 z-40 inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold text-white bg-[#0F766E] hover:bg-[#0D5F58] border border-emerald-700/40 rounded-lg shadow-lg transition-all hover:-translate-y-0.5 cursor-pointer"
+          >
+            <Wrench className="w-3.5 h-3.5 shrink-0" />
+            <span>Book Your Own Service</span>
+          </button>
+        )}
+
       {/* Instant Bottom "Go to Cart" Pop-up on Add to Cart */}
       <AnimatePresence>
         {cartPopupVisible &&
@@ -463,7 +742,9 @@ export default function App() {
           !cartOpen &&
           !adminPanelOpen &&
           !lockModalOpen &&
-          !detailService && (
+          !detailService &&
+          !addonsService &&
+          !customServiceModalOpen && (
             <motion.div
               initial={{ opacity: 0, y: 28, scale: 0.97 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
@@ -471,7 +752,7 @@ export default function App() {
               transition={{ duration: 0.22, ease: 'easeOut' }}
               role="status"
               aria-live="polite"
-              className="fixed bottom-16 inset-x-3 sm:bottom-5 sm:left-auto sm:right-6 sm:inset-x-auto sm:w-full sm:max-w-md z-40 bg-[#18181B] text-white rounded-2xl shadow-2xl border border-zinc-700/80 px-4 py-3 flex items-center justify-between gap-3"
+              className="fixed bottom-16 inset-x-3 sm:bottom-16 sm:left-auto sm:right-4 sm:inset-x-auto sm:w-full sm:max-w-md z-40 bg-[#18181B] text-white rounded-2xl shadow-2xl border border-zinc-700/80 px-4 py-3 flex items-center justify-between gap-3"
             >
               <div className="flex items-center gap-3 min-w-0">
                 <div className="w-9 h-9 rounded-xl bg-[#0F766E] flex items-center justify-center shrink-0">
@@ -513,12 +794,38 @@ export default function App() {
           )}
       </AnimatePresence>
 
+      {/* Instant Rate Card Sub-Services Modal when adding a service with Rate Card */}
+      <RateCardAddonsModal
+        service={addonsService}
+        mainQty={addonsService ? getCartQty(addonsService.id) : 0}
+        getSubItemQty={getSubItemQty}
+        totalCartItems={totalCartItems}
+        grandTotal={cartBill.grandTotal}
+        onClose={() => setAddonsServiceId(null)}
+        onAddMain={(id) => handleAddToCart(id, false)}
+        onAddSubItem={handleAddSubItemToCart}
+        onUpdateQty={handleUpdateCartQty}
+        onOpenCart={() => setCartOpen(true)}
+      />
+
+      {/* Book Your Own Service Custom Request Modal */}
+      <CustomServiceModal
+        open={customServiceModalOpen}
+        initialServiceText={searchQuery}
+        settings={storeData.settings}
+        categories={categories}
+        onClose={() => setCustomServiceModalOpen(false)}
+      />
+
       {/* Rate Card / Service Detail Modal */}
       <ServiceDetailModal
         service={detailService}
         quantity={detailService ? getCartQty(detailService.id) : 0}
+        getSubItemQty={getSubItemQty}
+        totalCartItems={totalCartItems}
         onClose={() => setDetailService(null)}
-        onAdd={handleAddToCart}
+        onAdd={(id) => handleAddToCart(id, false)}
+        onAddSubItem={handleAddSubItemToCart}
         onUpdateQty={handleUpdateCartQty}
         onOpenCart={() => setCartOpen(true)}
       />

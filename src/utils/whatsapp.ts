@@ -1,4 +1,10 @@
-import type { CartEntry, CustomerBookingDetails, ServiceItem, StoreSettings } from '../types.ts';
+import type {
+  CartEntry,
+  CustomServiceBookingDetails,
+  CustomerBookingDetails,
+  ServiceItem,
+  StoreSettings,
+} from '../types.ts';
 
 export interface BillSummary {
   itemsSubtotal: number;
@@ -6,6 +12,10 @@ export interface BillSummary {
   totalSavings: number;
   visitingCharge: number;
   grandTotal: number;
+}
+
+export function getCartKey(serviceId: string, priceListItemId?: string): string {
+  return priceListItemId ? `${serviceId}::${priceListItemId}` : serviceId;
 }
 
 export function calculateBillSummary(
@@ -17,25 +27,33 @@ export function calculateBillSummary(
   let originalSubtotal = 0;
   let visitingCharge = 0;
 
-  const visitChargesInCart: number[] = [];
+  const visitChargeByServiceId = new Map<string, number>();
 
   for (const entry of cart) {
     const svc = services.find((s) => s.id === entry.serviceId);
     if (!svc || entry.quantity <= 0) continue;
 
-    itemsSubtotal += svc.discountPrice * entry.quantity;
-    originalSubtotal += Math.max(svc.originalPrice, svc.discountPrice) * entry.quantity;
+    if (entry.priceListItemId) {
+      const subItem = svc.priceList.find((p) => p.id === entry.priceListItemId);
+      if (!subItem) continue;
+      itemsSubtotal += subItem.price * entry.quantity;
+      originalSubtotal += subItem.price * entry.quantity;
+    } else {
+      itemsSubtotal += svc.discountPrice * entry.quantity;
+      originalSubtotal += Math.max(svc.originalPrice, svc.discountPrice) * entry.quantity;
+    }
 
     const svcVisit = typeof svc.visitingCharge === 'number' ? svc.visitingCharge : settings.defaultVisitingCharge;
-    if (svcVisit > 0) {
-      visitChargesInCart.push(svcVisit);
+    if (svcVisit > 0 && !visitChargeByServiceId.has(svc.id)) {
+      visitChargeByServiceId.set(svc.id, svcVisit);
     }
   }
 
-  if (visitChargesInCart.length > 0) {
+  const visitCharges = Array.from(visitChargeByServiceId.values());
+  if (visitCharges.length > 0) {
     visitingCharge = settings.singleVisitFeePerOrder
-      ? Math.max(...visitChargesInCart)
-      : visitChargesInCart.reduce((acc, v) => acc + v, 0);
+      ? Math.max(...visitCharges)
+      : visitCharges.reduce((acc, v) => acc + v, 0);
   }
 
   const totalSavings = Math.max(0, originalSubtotal - itemsSubtotal);
@@ -97,12 +115,26 @@ export function buildWhatsAppMessage(
 
   lines.push('', '*Booked Services:*');
 
-  cart.forEach((entry, idx) => {
+  let itemNumber = 0;
+  cart.forEach((entry) => {
     const svc = services.find((s) => s.id === entry.serviceId);
     if (!svc || entry.quantity <= 0) return;
+
+    if (entry.priceListItemId) {
+      const subItem = svc.priceList.find((p) => p.id === entry.priceListItemId);
+      if (!subItem) return;
+      itemNumber += 1;
+      const lineTotal = subItem.price * entry.quantity;
+      lines.push(
+        `${itemNumber}. ${subItem.name} (${svc.name} · ${svc.category}) x ${entry.quantity} — Rs.${lineTotal}`,
+      );
+      return;
+    }
+
+    itemNumber += 1;
     const lineTotal = svc.discountPrice * entry.quantity;
     lines.push(
-      `${idx + 1}. ${svc.name} (${svc.category}) x ${entry.quantity} — Rs.${lineTotal} (MRP Rs.${svc.originalPrice * entry.quantity})`,
+      `${itemNumber}. ${svc.name} (${svc.category}) x ${entry.quantity} — Rs.${lineTotal} (MRP Rs.${svc.originalPrice * entry.quantity})`,
     );
   });
 
@@ -115,6 +147,30 @@ export function buildWhatsAppMessage(
     `*Grand Total Payable: Rs.${bill.grandTotal}*`,
   );
 
+  return lines.join('\n');
+}
+
+export function buildCustomServiceWhatsAppMessage(details: CustomServiceBookingDetails): string {
+  const lines: string[] = [
+    '*BOOK YOUR OWN SERVICE REQUEST — AURANGABAD SERVICE*',
+    '',
+    '*Requested Service:*',
+    `Service Needed: ${details.serviceNeeded.trim()}`,
+    `Category: ${details.category.trim() || 'Custom / Other'}`,
+    '',
+    '*Customer Details:*',
+    `Name: ${details.name.trim()}`,
+    `Phone: ${details.phone.trim()}`,
+    `Address: ${details.address.trim()}`,
+    `Preferred Date: ${formatDateForMessage(details.preferredDate)}`,
+    `Preferred Time: ${formatTimeForMessage(details.preferredTime)}`,
+  ];
+
+  if (details.notes.trim()) {
+    lines.push(`Extra Details: ${details.notes.trim()}`);
+  }
+
+  lines.push('', '_Please confirm technician availability & quote._');
   return lines.join('\n');
 }
 

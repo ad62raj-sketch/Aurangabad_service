@@ -40,11 +40,24 @@ export interface StoreData {
 }
 
 export interface CartEntry {
+  cartKey: string;
   serviceId: string;
+  priceListItemId?: string;
   quantity: number;
 }
 
 export interface CustomerBookingDetails {
+  name: string;
+  phone: string;
+  address: string;
+  preferredDate: string;
+  preferredTime: string;
+  notes: string;
+}
+
+export interface CustomServiceBookingDetails {
+  serviceNeeded: string;
+  category: string;
   name: string;
   phone: string;
   address: string;

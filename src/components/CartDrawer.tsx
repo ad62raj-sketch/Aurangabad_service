@@ -10,8 +10,8 @@ interface CartDrawerProps {
   services: ServiceItem[];
   settings: StoreSettings;
   onClose: () => void;
-  onUpdateQty: (serviceId: string, delta: number) => void;
-  onRemove: (serviceId: string) => void;
+  onUpdateQty: (cartKey: string, delta: number) => void;
+  onRemove: (cartKey: string) => void;
   onClearCart: () => void;
 }
 
@@ -54,9 +54,33 @@ export function CartDrawer({
   const detailedItems = cart
     .map((entry) => {
       const service = services.find((s) => s.id === entry.serviceId);
-      return service ? { ...entry, service } : null;
+      if (!service) return null;
+      if (entry.priceListItemId) {
+        const subItem = service.priceList.find((p) => p.id === entry.priceListItemId);
+        if (!subItem) return null;
+        return {
+          cartKey: entry.cartKey,
+          quantity: entry.quantity,
+          service,
+          title: subItem.name,
+          subtitle: `${service.name} (${service.category}) · Rate Card`,
+          unitPrice: subItem.price,
+          unitOriginalPrice: subItem.price,
+        };
+      }
+      return {
+        cartKey: entry.cartKey,
+        quantity: entry.quantity,
+        service,
+        title: service.name,
+        subtitle: `${service.category} · ${
+          service.visitingCharge > 0 ? `Visit ₹${service.visitingCharge}` : 'Free Visit'
+        }`,
+        unitPrice: service.discountPrice,
+        unitOriginalPrice: service.originalPrice,
+      };
     })
-    .filter((item): item is { serviceId: string; quantity: number; service: ServiceItem } => item !== null);
+    .filter((item): item is NonNullable<typeof item> => item !== null);
 
   const bill = calculateBillSummary(cart, services, settings);
 
@@ -238,72 +262,70 @@ export function CartDrawer({
           ) : (
             <div className="space-y-6">
               <div className="space-y-3">
-                {detailedItems.map(({ service, quantity }) => (
-                  <div
-                    key={service.id}
-                    className="flex gap-3.5 p-3 border border-zinc-200 rounded-xl bg-white"
-                  >
-                    <div className="w-20 h-16 rounded-lg overflow-hidden bg-zinc-100 shrink-0">
-                      <ResilientImage
-                        src={service.image}
-                        alt={service.name}
-                        className="w-full h-full object-cover"
-                      />
-                    </div>
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-start justify-between gap-2">
-                        <h3 className="text-sm font-semibold text-zinc-900 truncate">
-                          {service.name}
-                        </h3>
-                        <button
-                          type="button"
-                          onClick={() => onRemove(service.id)}
-                          aria-label={`Remove ${service.name}`}
-                          className="text-zinc-400 hover:text-red-600 p-0.5 cursor-pointer"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
+                {detailedItems.map(
+                  ({ cartKey, service, quantity, title, subtitle, unitPrice, unitOriginalPrice }) => (
+                    <div
+                      key={cartKey}
+                      className="flex gap-3.5 p-3 border border-zinc-200 rounded-xl bg-white"
+                    >
+                      <div className="w-20 h-16 rounded-lg overflow-hidden bg-zinc-100 shrink-0">
+                        <ResilientImage
+                          src={service.image}
+                          alt={title}
+                          className="w-full h-full object-cover"
+                        />
                       </div>
-                      <p className="text-xs text-zinc-500 mt-0.5">
-                        {service.category} · {service.visitingCharge > 0 ? `Visit ₹${service.visitingCharge}` : 'Free Visit'}
-                      </p>
-                      <div className="flex items-center justify-between mt-2.5">
-                        <div className="flex items-baseline gap-2 tabular-nums">
-                          <span className="text-sm font-bold font-mono text-zinc-900">
-                            ₹{service.discountPrice * quantity}
-                          </span>
-                          {service.originalPrice > service.discountPrice && (
-                            <span className="text-xs font-mono text-zinc-400 line-through">
-                              ₹{service.originalPrice * quantity}
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-start justify-between gap-2">
+                          <h3 className="text-sm font-semibold text-zinc-900 truncate">{title}</h3>
+                          <button
+                            type="button"
+                            onClick={() => onRemove(cartKey)}
+                            aria-label={`Remove ${title}`}
+                            className="text-zinc-400 hover:text-red-600 p-0.5 cursor-pointer"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
+                        <p className="text-xs text-zinc-500 mt-0.5 truncate">{subtitle}</p>
+                        <div className="flex items-center justify-between mt-2.5">
+                          <div className="flex items-baseline gap-2 tabular-nums">
+                            <span className="text-sm font-bold font-mono text-zinc-900">
+                              ₹{unitPrice * quantity}
                             </span>
-                          )}
-                        </div>
+                            {unitOriginalPrice > unitPrice && (
+                              <span className="text-xs font-mono text-zinc-400 line-through">
+                                ₹{unitOriginalPrice * quantity}
+                              </span>
+                            )}
+                          </div>
 
-                        <div className="inline-flex items-center border border-zinc-200 rounded-lg bg-zinc-50">
-                          <button
-                            type="button"
-                            onClick={() => onUpdateQty(service.id, -1)}
-                            aria-label="Decrease quantity"
-                            className="p-1.5 text-zinc-700 hover:bg-zinc-200 rounded-l-lg cursor-pointer"
-                          >
-                            <Minus className="w-3.5 h-3.5" />
-                          </button>
-                          <span className="px-2.5 text-xs font-mono font-semibold tabular-nums">
-                            {quantity}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => onUpdateQty(service.id, 1)}
-                            aria-label="Increase quantity"
-                            className="p-1.5 text-zinc-700 hover:bg-zinc-200 rounded-r-lg cursor-pointer"
-                          >
-                            <Plus className="w-3.5 h-3.5" />
-                          </button>
+                          <div className="inline-flex items-center border border-zinc-200 rounded-lg bg-zinc-50">
+                            <button
+                              type="button"
+                              onClick={() => onUpdateQty(cartKey, -1)}
+                              aria-label={`Decrease quantity for ${title}`}
+                              className="p-1.5 text-zinc-700 hover:bg-zinc-200 rounded-l-lg cursor-pointer"
+                            >
+                              <Minus className="w-3.5 h-3.5" />
+                            </button>
+                            <span className="px-2.5 text-xs font-mono font-semibold tabular-nums">
+                              {quantity}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => onUpdateQty(cartKey, 1)}
+                              aria-label={`Increase quantity for ${title}`}
+                              className="p-1.5 text-zinc-700 hover:bg-zinc-200 rounded-r-lg cursor-pointer"
+                            >
+                              <Plus className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
                         </div>
                       </div>
                     </div>
-                  </div>
-                ))}
+                  ),
+                )}
               </div>
 
               <div className="border border-zinc-200 rounded-xl p-4 bg-zinc-50 space-y-2 text-sm">
