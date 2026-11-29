@@ -48,6 +48,7 @@ export interface CustomerBookingDetails {
   name: string;
   phone: string;
   address: string;
-  timeSlot: string;
+  preferredDate: string;
+  preferredTime: string;
   notes: string;
 }

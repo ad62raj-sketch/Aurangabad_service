@@ -50,6 +50,30 @@ export function calculateBillSummary(
   };
 }
 
+function formatDateForMessage(dateStr: string): string {
+  if (!dateStr) return 'Not specified';
+  const parts = dateStr.split('-');
+  if (parts.length !== 3) return dateStr;
+  const year = Number(parts[0]);
+  const month = Number(parts[1]) - 1;
+  const day = Number(parts[2]);
+  const d = new Date(year, month, day);
+  if (Number.isNaN(d.getTime())) return dateStr;
+  return d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+}
+
+function formatTimeForMessage(timeStr: string): string {
+  if (!timeStr) return 'Not specified';
+  const parts = timeStr.split(':');
+  if (parts.length < 2) return timeStr;
+  const hours = Number(parts[0]);
+  const minutes = Number(parts[1]);
+  if (Number.isNaN(hours) || Number.isNaN(minutes)) return timeStr;
+  const period = hours >= 12 ? 'PM' : 'AM';
+  const hour12 = hours % 12 === 0 ? 12 : hours % 12;
+  return `${String(hour12).padStart(2, '0')}:${String(minutes).padStart(2, '0')} ${period}`;
+}
+
 export function buildWhatsAppMessage(
   cart: CartEntry[],
   services: ServiceItem[],
@@ -63,7 +87,8 @@ export function buildWhatsAppMessage(
     `Name: ${customer.name.trim()}`,
     `Phone: ${customer.phone.trim()}`,
     `Address: ${customer.address.trim()}`,
-    `Preferred Slot: ${customer.timeSlot}`,
+    `Preferred Date: ${formatDateForMessage(customer.preferredDate)}`,
+    `Preferred Time: ${formatTimeForMessage(customer.preferredTime)}`,
   ];
 
   if (customer.notes.trim()) {

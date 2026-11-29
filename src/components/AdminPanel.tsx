@@ -45,7 +45,7 @@ function createEmptyService(defaultVisitCharge: number): ServiceItem {
     originalPrice: 599,
     discountPrice: 399,
     visitingCharge: defaultVisitCharge,
-    duration: '45 mins',
+    duration: '',
     priceList: [{ id: `pl-${Date.now()}`, name: '', price: 199 }],
   };
 }
@@ -481,14 +481,18 @@ export function AdminPanel({
                   </div>
 
                   <div>
-                    <label className="block text-xs font-medium text-zinc-700 mb-1">Estimated Duration</label>
+                    <label className="block text-xs font-medium text-zinc-700 mb-1">
+                      Visiting Charge (₹, 0 for Free)
+                    </label>
                     <input
-                      type="text"
-                      maxLength={60}
-                      value={editingService.duration}
-                      onChange={(e) => setEditingService({ ...editingService, duration: e.target.value })}
-                      placeholder="e.g. 45 mins"
-                      className="w-full px-3.5 py-2 text-sm border border-zinc-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F766E]"
+                      type="number"
+                      min={0}
+                      max={100000}
+                      value={editingService.visitingCharge}
+                      onChange={(e) =>
+                        setEditingService({ ...editingService, visitingCharge: Number(e.target.value) })
+                      }
+                      className="w-full px-3.5 py-2 text-sm font-mono border border-zinc-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F766E]"
                     />
                   </div>
 
@@ -526,25 +530,9 @@ export function AdminPanel({
                     />
                   </div>
 
-                  <div>
-                    <label className="block text-xs font-medium text-zinc-700 mb-1">
-                      Visiting Charge (₹, 0 for Free)
-                    </label>
-                    <input
-                      type="number"
-                      min={0}
-                      max={100000}
-                      value={editingService.visitingCharge}
-                      onChange={(e) =>
-                        setEditingService({ ...editingService, visitingCharge: Number(e.target.value) })
-                      }
-                      className="w-full px-3.5 py-2 text-sm font-mono border border-zinc-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F766E]"
-                    />
-                  </div>
-
-                  <div className="flex items-end pb-1">
+                  <div className="sm:col-span-2">
                     <p className="text-xs text-zinc-600 tabular-nums">
-                      Preview:{' '}
+                      Price Preview:{' '}
                       <strong className="font-mono text-zinc-900">₹{editingService.discountPrice}</strong>{' '}
                       {editingService.originalPrice > editingService.discountPrice && (
                         <span className="line-through text-zinc-400 font-mono">

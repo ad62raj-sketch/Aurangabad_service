@@ -1,16 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowRight, Lock, Search, ShoppingBag } from 'lucide-react';
+import { ArrowRight, Check, Lock, Search, ShoppingBag, X } from 'lucide-react';
+import { AnimatePresence, motion } from 'motion/react';
 import { AdminLockModal } from './components/AdminLockModal.tsx';
 import { AdminPanel } from './components/AdminPanel.tsx';
 import { CartDrawer } from './components/CartDrawer.tsx';
 import { Header } from './components/Header.tsx';
 import { PosterCarousel } from './components/PosterCarousel.tsx';
-import { ResilientImage } from './components/ResilientImage.tsx';
 import { ServiceCard } from './components/ServiceCard.tsx';
 import { ServiceDetailModal } from './components/ServiceDetailModal.tsx';
 import { DEFAULT_STORE_DATA } from './data/defaultData.ts';
 import { seedInitialStoreToDb, subscribeToStoreData } from './services/firestoreStore.ts';
 import type { CartEntry, PosterItem, ServiceItem, StoreData, StoreSettings } from './types.ts';
+import { calculateBillSummary } from './utils/whatsapp.ts';
 
 const LOCAL_CART_KEY = 'aurangabad_service_cart_v1';
 
@@ -36,6 +37,8 @@ export default function App() {
   const [selectedCategory, setSelectedCategory] = useState<string>('All');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [cartOpen, setCartOpen] = useState<boolean>(false);
+  const [cartPopupVisible, setCartPopupVisible] = useState<boolean>(false);
+  const [lastAddedServiceName, setLastAddedServiceName] = useState<string>('');
   const [detailService, setDetailService] = useState<ServiceItem | null>(null);
 
   // Admin password lock state
@@ -133,10 +136,22 @@ export default function App() {
     [cart],
   );
 
+  const cartBill = useMemo(
+    () => calculateBillSummary(cart, storeData.services, storeData.settings),
+    [cart, storeData.services, storeData.settings],
+  );
+
+  useEffect(() => {
+    if (totalCartItems === 0) {
+      setCartPopupVisible(false);
+    }
+  }, [totalCartItems]);
+
   const getCartQty = (serviceId: string): number =>
     cart.find((c) => c.serviceId === serviceId)?.quantity ?? 0;
 
   const handleAddToCart = (serviceId: string) => {
+    const addedSvc = storeData.services.find((s) => s.id === serviceId);
     setCart((prev) => {
       const existing = prev.find((c) => c.serviceId === serviceId);
       if (existing) {
@@ -146,9 +161,12 @@ export default function App() {
       }
       return [...prev, { serviceId, quantity: 1 }];
     });
+    setLastAddedServiceName(addedSvc?.name ?? 'Service');
+    setCartPopupVisible(true);
   };
 
   const handleUpdateCartQty = (serviceId: string, delta: number) => {
+    const updatedSvc = storeData.services.find((s) => s.id === serviceId);
     setCart((prev) =>
       prev
         .map((c) =>
@@ -156,6 +174,10 @@ export default function App() {
         )
         .filter((c) => c.quantity > 0),
     );
+    if (delta > 0) {
+      setLastAddedServiceName(updatedSvc?.name ?? 'Service');
+      setCartPopupVisible(true);
+    }
   };
 
   const handleRemoveFromCart = (serviceId: string) => {
@@ -164,6 +186,7 @@ export default function App() {
 
   const handleClearCart = () => {
     setCart([]);
+    setCartPopupVisible(false);
   };
 
   const handleOpenAdmin = () => {
@@ -432,6 +455,63 @@ export default function App() {
         <Lock className="w-3.5 h-3.5 text-zinc-600" />
         <span>{passwordUnlocked ? 'Admin Panel' : 'Admin'}</span>
       </button>
+
+      {/* Instant Bottom "Go to Cart" Pop-up on Add to Cart */}
+      <AnimatePresence>
+        {cartPopupVisible &&
+          totalCartItems > 0 &&
+          !cartOpen &&
+          !adminPanelOpen &&
+          !lockModalOpen &&
+          !detailService && (
+            <motion.div
+              initial={{ opacity: 0, y: 28, scale: 0.97 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 24, scale: 0.97 }}
+              transition={{ duration: 0.22, ease: 'easeOut' }}
+              role="status"
+              aria-live="polite"
+              className="fixed bottom-16 inset-x-3 sm:bottom-5 sm:left-auto sm:right-6 sm:inset-x-auto sm:w-full sm:max-w-md z-40 bg-[#18181B] text-white rounded-2xl shadow-2xl border border-zinc-700/80 px-4 py-3 flex items-center justify-between gap-3"
+            >
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-9 h-9 rounded-xl bg-[#0F766E] flex items-center justify-center shrink-0">
+                  <Check className="w-4 h-4 text-white" />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold text-emerald-300 truncate">
+                    {lastAddedServiceName ? `${lastAddedServiceName} added` : 'Added to Cart'}
+                  </p>
+                  <p className="text-sm font-bold text-white tabular-nums truncate">
+                    {totalCartItems} {totalCartItems === 1 ? 'Service' : 'Services'} · ₹{cartBill.grandTotal}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCartPopupVisible(false);
+                    setCartOpen(true);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#0F766E] hover:bg-[#0D5F58] rounded-xl transition-colors whitespace-nowrap cursor-pointer shadow-sm"
+                >
+                  <ShoppingBag className="w-3.5 h-3.5" />
+                  <span>Go to Cart</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCartPopupVisible(false)}
+                  aria-label="Dismiss cart popup"
+                  className="p-1.5 text-zinc-400 hover:text-white hover:bg-white/10 rounded-lg transition-colors cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </motion.div>
+          )}
+      </AnimatePresence>
 
       {/* Rate Card / Service Detail Modal */}
       <ServiceDetailModal

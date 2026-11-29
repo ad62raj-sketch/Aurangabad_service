@@ -15,12 +15,13 @@ interface CartDrawerProps {
   onClearCart: () => void;
 }
 
-const TIME_SLOTS = [
-  'Today, Morning (9 AM – 12 PM)',
-  'Today, Afternoon (12 PM – 4 PM)',
-  'Today, Evening (4 PM – 8 PM)',
-  'Tomorrow, Morning (9 AM – 12 PM)',
-];
+function getTodayIsoDate(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
 
 export function CartDrawer({
   open,
@@ -32,11 +33,13 @@ export function CartDrawer({
   onRemove,
   onClearCart,
 }: CartDrawerProps) {
+  const todayDate = getTodayIsoDate();
   const [customer, setCustomer] = useState<CustomerBookingDetails>({
     name: '',
     phone: '',
     address: '',
-    timeSlot: TIME_SLOTS[0],
+    preferredDate: todayDate,
+    preferredTime: '10:00',
     notes: '',
   });
   const [formError, setFormError] = useState('');
@@ -79,6 +82,16 @@ export function CartDrawer({
 
     if (customer.address.trim().length < 6) {
       setFormError('Please enter your complete address in Aurangabad.');
+      return;
+    }
+
+    if (!customer.preferredDate) {
+      setFormError('Please select a preferred visit date.');
+      return;
+    }
+
+    if (!customer.preferredTime) {
+      setFormError('Please select a preferred visit time.');
       return;
     }
 
@@ -372,22 +385,39 @@ export function CartDrawer({
                   />
                 </div>
 
-                <div>
-                  <label htmlFor="cust-slot" className="block text-xs font-medium text-zinc-700 mb-1">
-                    Preferred Time Slot
-                  </label>
-                  <select
-                    id="cust-slot"
-                    value={customer.timeSlot}
-                    onChange={(e) => setCustomer((prev) => ({ ...prev, timeSlot: e.target.value }))}
-                    className="w-full px-3.5 py-2.5 text-sm border border-zinc-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-[#0F766E] focus:border-transparent"
-                  >
-                    {TIME_SLOTS.map((slot) => (
-                      <option key={slot} value={slot}>
-                        {slot}
-                      </option>
-                    ))}
-                  </select>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label htmlFor="cust-date" className="block text-xs font-medium text-zinc-700 mb-1">
+                      Preferred Date *
+                    </label>
+                    <input
+                      id="cust-date"
+                      type="date"
+                      required
+                      min={todayDate}
+                      value={customer.preferredDate}
+                      onChange={(e) =>
+                        setCustomer((prev) => ({ ...prev, preferredDate: e.target.value }))
+                      }
+                      className="w-full px-3 py-2.5 text-sm font-mono border border-zinc-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-[#0F766E] focus:border-transparent"
+                    />
+                  </div>
+
+                  <div>
+                    <label htmlFor="cust-time" className="block text-xs font-medium text-zinc-700 mb-1">
+                      Preferred Time *
+                    </label>
+                    <input
+                      id="cust-time"
+                      type="time"
+                      required
+                      value={customer.preferredTime}
+                      onChange={(e) =>
+                        setCustomer((prev) => ({ ...prev, preferredTime: e.target.value }))
+                      }
+                      className="w-full px-3 py-2.5 text-sm font-mono border border-zinc-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-[#0F766E] focus:border-transparent"
+                    />
+                  </div>
                 </div>
 
                 <div>
