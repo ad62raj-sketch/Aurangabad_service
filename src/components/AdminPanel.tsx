@@ -8,18 +8,21 @@ import {
   ImagePlus,
   Lock,
   Plus,
+  Tag,
   Trash2,
   X,
 } from 'lucide-react';
 import {
+  deleteCouponInDb,
   deletePosterInDb,
   deleteServiceInDb,
   saveSettingsInDb,
   seedInitialStoreToDb,
+  upsertCouponInDb,
   upsertPosterInDb,
   upsertServiceInDb,
 } from '../services/firestoreStore.ts';
-import type { PosterItem, PriceListItem, ServiceItem, StoreData } from '../types.ts';
+import type { CouponItem, PosterItem, PriceListItem, ServiceItem, StoreData } from '../types.ts';
 import { resizeImageFileToDataUrl } from '../utils/imageUpload.ts';
 import { ResilientImage } from './ResilientImage.tsx';
 
@@ -31,7 +34,7 @@ interface AdminPanelProps {
   onLock: () => void;
 }
 
-type AdminTab = 'services' | 'posters' | 'settings';
+type AdminTab = 'services' | 'posters' | 'coupons' | 'settings';
 
 const DEFAULT_CATEGORIES = ['Plumbing', 'Electric', 'Cleaning'];
 
@@ -62,6 +65,15 @@ function createEmptyPoster(): PosterItem {
   };
 }
 
+function createEmptyCoupon(): CouponItem {
+  return {
+    id: `coupon-${Date.now()}`,
+    code: '',
+    discountAmount: 50,
+    active: true,
+  };
+}
+
 export function AdminPanel({
   open,
   storeData,
@@ -75,6 +87,9 @@ export function AdminPanel({
 
   const [editingPoster, setEditingPoster] = useState<PosterItem | null>(null);
   const [isNewPoster, setIsNewPoster] = useState(false);
+
+  const [editingCoupon, setEditingCoupon] = useState<CouponItem | null>(null);
+  const [isNewCoupon, setIsNewCoupon] = useState(false);
 
   const [settingsDraft, setSettingsDraft] = useState(storeData.settings);
   const [statusMessage, setStatusMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
@@ -240,6 +255,47 @@ export function AdminPanel({
     );
   };
 
+  // --- Coupon Form Handlers ---
+  const handleSaveCouponForm = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingCoupon) return;
+    const cleanCode = editingCoupon.code.trim().toUpperCase();
+    if (!cleanCode) {
+      notify('error', 'Coupon name / code is required.');
+      return;
+    }
+
+    const cleanedCoupon: CouponItem = {
+      ...editingCoupon,
+      code: cleanCode,
+      discountAmount: Math.max(1, Number(editingCoupon.discountAmount) || 0),
+    };
+
+    const ok = await ensureInitializedThenRun(
+      () => upsertCouponInDb(cleanedCoupon, isNewCoupon),
+      isNewCoupon ? 'Coupon saved to Firestore.' : 'Coupon updated in Firestore.',
+    );
+
+    if (ok) {
+      setEditingCoupon(null);
+      setIsNewCoupon(false);
+    }
+  };
+
+  const handleToggleCouponActive = async (coupon: CouponItem) => {
+    await ensureInitializedThenRun(
+      () => upsertCouponInDb({ ...coupon, active: !coupon.active }, false),
+      'Coupon status updated live.',
+    );
+  };
+
+  const handleDeleteCoupon = async (couponId: string) => {
+    await ensureInitializedThenRun(
+      () => deleteCouponInDb(couponId),
+      'Coupon deleted from Firestore.',
+    );
+  };
+
   // --- Settings Save ---
   const handleSaveSettings = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -297,12 +353,13 @@ export function AdminPanel({
         </div>
 
         {/* Navigation Tabs */}
-        <div className="px-6 pt-3 border-b border-zinc-200 flex items-center justify-between gap-4 bg-white shrink-0">
+        <div className="px-6 pt-3 border-b border-zinc-200 flex items-center justify-between gap-4 bg-white shrink-0 overflow-x-auto">
           <div className="flex items-center gap-1">
             {(
               [
                 { id: 'services', label: `Services (${storeData.services.length})` },
                 { id: 'posters', label: `Banner Posters (${storeData.posters.length})` },
+                { id: 'coupons', label: `Coupons (${storeData.coupons.length})` },
                 { id: 'settings', label: 'Store Settings' },
               ] as const
             ).map((tab) => (
@@ -313,6 +370,7 @@ export function AdminPanel({
                   setActiveTab(tab.id);
                   setEditingService(null);
                   setEditingPoster(null);
+                  setEditingCoupon(null);
                 }}
                 className={`px-4 py-2.5 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap cursor-pointer ${
                   activeTab === tab.id
@@ -841,6 +899,190 @@ export function AdminPanel({
                 >
                   <Check className="w-4 h-4" />
                   <span>{saving ? 'Saving...' : 'Save Poster'}</span>
+                </button>
+              </div>
+            </form>
+          )}
+
+          {/* COUPONS TAB LIST */}
+          {activeTab === 'coupons' && !editingCoupon && (
+            <div className="space-y-4">
+              <div className="flex items-center justify-between">
+                <div>
+                  <h3 className="font-display text-sm font-bold text-zinc-900">
+                    Discount Coupons
+                  </h3>
+                  <p className="text-xs text-zinc-500">
+                    Create coupon names &amp; flat ₹ off amounts. Customers can select &amp; apply them in the cart checkout form.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsNewCoupon(true);
+                    setEditingCoupon(createEmptyCoupon());
+                  }}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#0F766E] hover:bg-[#0D5F58] rounded-lg cursor-pointer"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>Add Coupon</span>
+                </button>
+              </div>
+
+              {storeData.coupons.length === 0 ? (
+                <div className="border border-zinc-200 rounded-xl p-8 text-center text-sm text-zinc-500">
+                  No coupons created yet. Click Add Coupon to offer an instant discount.
+                </div>
+              ) : (
+                <div className="divide-y divide-zinc-200 border border-zinc-200 rounded-xl overflow-hidden">
+                  {storeData.coupons.map((coupon) => (
+                    <div
+                      key={coupon.id}
+                      className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white"
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div className="w-10 h-10 rounded-xl bg-emerald-50 border border-emerald-200 text-[#0F766E] flex items-center justify-center shrink-0">
+                          <Tag className="w-4 h-4" />
+                        </div>
+                        <div className="min-w-0">
+                          <h4 className="text-sm font-mono font-bold text-zinc-900 truncate">
+                            {coupon.code}
+                          </h4>
+                          <p className="text-xs text-zinc-500 mt-0.5 tabular-nums">
+                            Minus <strong className="text-[#0F766E]">₹{coupon.discountAmount}</strong> from total payable
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          disabled={saving}
+                          onClick={() => handleToggleCouponActive(coupon)}
+                          className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg cursor-pointer ${
+                            coupon.active
+                              ? 'bg-emerald-50 text-[#0F766E]'
+                              : 'bg-zinc-100 text-zinc-600'
+                          }`}
+                        >
+                          {coupon.active ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
+                          <span>{coupon.active ? 'Active' : 'Disabled'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setIsNewCoupon(false);
+                            setEditingCoupon({ ...coupon });
+                          }}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-zinc-700 bg-zinc-100 hover:bg-zinc-200 rounded-lg cursor-pointer"
+                        >
+                          <Edit3 className="w-3.5 h-3.5" />
+                          <span>Edit</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={saving}
+                          onClick={() => handleDeleteCoupon(coupon.id)}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-red-700 bg-red-50 hover:bg-red-100 rounded-lg cursor-pointer disabled:opacity-60"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>Delete</span>
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* ADD / EDIT COUPON FORM */}
+          {activeTab === 'coupons' && editingCoupon && (
+            <form onSubmit={handleSaveCouponForm} className="max-w-lg space-y-5">
+              <div className="flex items-center justify-between pb-3 border-b border-zinc-200">
+                <h3 className="font-display text-base font-bold text-zinc-900">
+                  {isNewCoupon ? 'Add New Coupon' : `Edit Coupon: ${editingCoupon.code}`}
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setEditingCoupon(null)}
+                  className="text-xs font-medium text-zinc-600 hover:text-zinc-900 cursor-pointer"
+                >
+                  Back to list
+                </button>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-zinc-700 mb-1">
+                  Coupon Name / Code *
+                </label>
+                <input
+                  type="text"
+                  required
+                  maxLength={40}
+                  value={editingCoupon.code}
+                  onChange={(e) =>
+                    setEditingCoupon({
+                      ...editingCoupon,
+                      code: e.target.value.toUpperCase(),
+                    })
+                  }
+                  placeholder="e.g. SAVE100, DIWALI50, AURANGABAD"
+                  className="w-full px-3.5 py-2.5 text-sm font-mono font-semibold uppercase border border-zinc-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F766E]"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-zinc-700 mb-1">
+                  Discount / Minus Amount (₹) *
+                </label>
+                <input
+                  type="number"
+                  required
+                  min={1}
+                  max={100000}
+                  value={editingCoupon.discountAmount}
+                  onChange={(e) =>
+                    setEditingCoupon({
+                      ...editingCoupon,
+                      discountAmount: Math.max(0, Number(e.target.value) || 0),
+                    })
+                  }
+                  placeholder="e.g. 100"
+                  className="w-full px-3.5 py-2.5 text-sm font-mono border border-zinc-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F766E]"
+                />
+                <p className="text-xs text-zinc-500 mt-1">
+                  When customer selects this coupon, <strong className="text-zinc-800">₹{editingCoupon.discountAmount}</strong> will be subtracted from their total.
+                </p>
+              </div>
+
+              <label className="flex items-center gap-2.5 text-sm text-zinc-800 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={editingCoupon.active}
+                  onChange={(e) =>
+                    setEditingCoupon({ ...editingCoupon, active: e.target.checked })
+                  }
+                  className="w-4 h-4 accent-[#0F766E] rounded"
+                />
+                <span>Active (customers can select &amp; apply this coupon)</span>
+              </label>
+
+              <div className="flex items-center justify-end gap-3 pt-4 border-t border-zinc-200">
+                <button
+                  type="button"
+                  onClick={() => setEditingCoupon(null)}
+                  className="px-4 py-2 text-sm font-medium text-zinc-700 bg-zinc-100 hover:bg-zinc-200 rounded-lg cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={saving}
+                  className="inline-flex items-center gap-2 px-5 py-2 text-sm font-semibold text-white bg-[#0F766E] hover:bg-[#0D5F58] rounded-lg cursor-pointer disabled:opacity-60"
+                >
+                  <Check className="w-4 h-4" />
+                  <span>{saving ? 'Saving...' : 'Save Coupon'}</span>
                 </button>
               </div>
             </form>

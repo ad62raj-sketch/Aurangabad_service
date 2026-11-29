@@ -153,6 +153,46 @@
         "singleVisitFeePerOrder",
         "updatedAt"
       ]
+    },
+    "Coupon": {
+      "title": "Coupon",
+      "description": "Promotional discount coupon managed from the Admin Panel and selectable in Cart Checkout.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "code": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "discountAmount": {
+          "type": "number"
+        },
+        "active": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "code",
+        "discountAmount",
+        "active",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -163,6 +203,10 @@
     "/posters/{posterId}": {
       "schema": { "$ref": "#/entities/Poster" },
       "description": "Publicly readable promotional floating posters with schema-enforced writes."
+    },
+    "/coupons/{couponId}": {
+      "schema": { "$ref": "#/entities/Coupon" },
+      "description": "Publicly readable discount coupons managed in Admin Panel."
     },
     "/settings/{settingId}": {
       "schema": { "$ref": "#/entities/StoreSettings" },

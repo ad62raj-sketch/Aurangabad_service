@@ -14,6 +14,7 @@ import { AnimatePresence, motion } from 'motion/react';
 import { AdminLockModal } from './components/AdminLockModal.tsx';
 import { AdminPanel } from './components/AdminPanel.tsx';
 import { CartDrawer } from './components/CartDrawer.tsx';
+import { ConfettiCelebration } from './components/ConfettiCelebration.tsx';
 import { CustomServiceModal } from './components/CustomServiceModal.tsx';
 import { Header } from './components/Header.tsx';
 import { PosterCarousel } from './components/PosterCarousel.tsx';
@@ -23,7 +24,14 @@ import { ServiceCard } from './components/ServiceCard.tsx';
 import { ServiceDetailModal } from './components/ServiceDetailModal.tsx';
 import { DEFAULT_STORE_DATA } from './data/defaultData.ts';
 import { seedInitialStoreToDb, subscribeToStoreData } from './services/firestoreStore.ts';
-import type { CartEntry, PosterItem, ServiceItem, StoreData, StoreSettings } from './types.ts';
+import type {
+  CartEntry,
+  CouponItem,
+  PosterItem,
+  ServiceItem,
+  StoreData,
+  StoreSettings,
+} from './types.ts';
 import { calculateBillSummary, getCartKey } from './utils/whatsapp.ts';
 
 const LOCAL_CART_KEY = 'aurangabad_service_cart_v1';
@@ -31,6 +39,7 @@ const LOCAL_CART_KEY = 'aurangabad_service_cart_v1';
 export default function App() {
   const [dbServices, setDbServices] = useState<ServiceItem[] | null>(null);
   const [dbPosters, setDbPosters] = useState<PosterItem[] | null>(null);
+  const [dbCoupons, setDbCoupons] = useState<CouponItem[] | null>(null);
   const [dbSettings, setDbSettings] = useState<StoreSettings | null>(null);
   const [dbInitialized, setDbInitialized] = useState<boolean>(false);
 
@@ -69,6 +78,15 @@ export default function App() {
   const [detailService, setDetailService] = useState<ServiceItem | null>(null);
   const [addonsServiceId, setAddonsServiceId] = useState<string | null>(null);
   const [customServiceModalOpen, setCustomServiceModalOpen] = useState<boolean>(false);
+  const [couponCelebration, setCouponCelebration] = useState<{
+    visible: boolean;
+    code: string;
+    discountAmount: number;
+  }>({
+    visible: false,
+    code: '',
+    discountAmount: 0,
+  });
 
   // Admin password lock state
   const [lockModalOpen, setLockModalOpen] = useState<boolean>(false);
@@ -105,6 +123,13 @@ export default function App() {
           setDbPosters(posters);
         } else {
           setDbPosters((prev) => (prev === null ? null : []));
+        }
+      },
+      onCoupons: (coupons, emptyInDb) => {
+        if (!emptyInDb) {
+          setDbCoupons(coupons);
+        } else {
+          setDbCoupons((prev) => (prev === null ? null : []));
         }
       },
       onSettings: (settings) => {
@@ -145,9 +170,10 @@ export default function App() {
     return {
       services: dbServices ?? DEFAULT_STORE_DATA.services,
       posters: dbPosters ?? [],
+      coupons: dbCoupons ?? DEFAULT_STORE_DATA.coupons,
       settings: dbSettings ?? DEFAULT_STORE_DATA.settings,
     };
-  }, [dbInitialized, dbServices, dbPosters, dbSettings]);
+  }, [dbInitialized, dbServices, dbPosters, dbCoupons, dbSettings]);
 
   const categories = useMemo(() => {
     const unique = new Set<string>(['All', 'Plumbing', 'Electric', 'Cleaning']);
@@ -622,7 +648,7 @@ export default function App() {
               </div>
             </div>
           ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
+            <div className="grid grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-5 lg:gap-6">
               {filteredServices.map((service) => (
                 <ServiceCard
                   key={service.id}
@@ -835,11 +861,27 @@ export default function App() {
         open={cartOpen}
         cart={cart}
         services={storeData.services}
+        coupons={storeData.coupons}
         settings={storeData.settings}
         onClose={() => setCartOpen(false)}
         onUpdateQty={handleUpdateCartQty}
         onRemove={handleRemoveFromCart}
         onClearCart={handleClearCart}
+        onCouponApplied={(code, discountAmount) =>
+          setCouponCelebration({
+            visible: true,
+            code,
+            discountAmount,
+          })
+        }
+      />
+
+      {/* Coupon Applied Celebration Popup + Dual-Side Confetti */}
+      <ConfettiCelebration
+        visible={couponCelebration.visible}
+        couponCode={couponCelebration.code}
+        discountAmount={couponCelebration.discountAmount}
+        onClose={() => setCouponCelebration((prev) => ({ ...prev, visible: false }))}
       />
 
       {/* Admin Password Lock Modal */}

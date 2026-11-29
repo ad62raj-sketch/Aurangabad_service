@@ -75,6 +75,22 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidCoupon(data, couponId) {
+      return data.keys().hasAll([
+          'id', 'code', 'discountAmount', 'active', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'code', 'discountAmount', 'active', 'createdAt', 'updatedAt'
+        ]) &&
+        data.id == couponId &&
+        isValidId(data.id) &&
+        data.code is string && data.code.size() >= 1 && data.code.size() <= 40 &&
+        data.discountAmount is number && data.discountAmount >= 0 && data.discountAmount <= 100000 &&
+        data.active is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
     function isValidStoreSettings(data) {
       return data.keys().hasAll([
           'whatsappNumber', 'defaultVisitingCharge', 'singleVisitFeePerOrder', 'updatedAt'
@@ -132,6 +148,25 @@ service cloud.firestore {
           'image', 'active', 'updatedAt'
         ]);
       allow delete: if isValidId(posterId);
+    }
+
+    // Promotional discount coupons (schema & timestamp enforced)
+    match /coupons/{couponId} {
+      allow get: if isValidId(couponId);
+      allow list: if true;
+      allow create: if isValidId(couponId) &&
+        isValidCoupon(incoming(), couponId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(couponId) &&
+        isValidCoupon(incoming(), couponId) &&
+        incoming().id == existing().id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'code', 'discountAmount', 'active', 'updatedAt'
+        ]);
+      allow delete: if isValidId(couponId);
     }
 
     // Storefront settings (/settings/store)

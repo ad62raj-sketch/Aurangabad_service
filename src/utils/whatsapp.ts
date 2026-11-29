@@ -1,5 +1,6 @@
 import type {
   CartEntry,
+  CouponItem,
   CustomServiceBookingDetails,
   CustomerBookingDetails,
   ServiceItem,
@@ -11,6 +12,8 @@ export interface BillSummary {
   originalSubtotal: number;
   totalSavings: number;
   visitingCharge: number;
+  couponCode?: string;
+  couponDiscount: number;
   grandTotal: number;
 }
 
@@ -22,6 +25,7 @@ export function calculateBillSummary(
   cart: CartEntry[],
   services: ServiceItem[],
   settings: StoreSettings,
+  appliedCoupon?: CouponItem | null,
 ): BillSummary {
   let itemsSubtotal = 0;
   let originalSubtotal = 0;
@@ -56,14 +60,22 @@ export function calculateBillSummary(
       : visitCharges.reduce((acc, v) => acc + v, 0);
   }
 
-  const totalSavings = Math.max(0, originalSubtotal - itemsSubtotal);
-  const grandTotal = itemsSubtotal + visitingCharge;
+  const preCouponTotal = itemsSubtotal + visitingCharge;
+  const rawCouponDiscount =
+    appliedCoupon && appliedCoupon.active && appliedCoupon.discountAmount > 0
+      ? appliedCoupon.discountAmount
+      : 0;
+  const couponDiscount = Math.min(preCouponTotal, Math.max(0, rawCouponDiscount));
+  const totalSavings = Math.max(0, originalSubtotal - itemsSubtotal) + couponDiscount;
+  const grandTotal = Math.max(0, preCouponTotal - couponDiscount);
 
   return {
     itemsSubtotal,
     originalSubtotal,
     totalSavings,
     visitingCharge,
+    ...(appliedCoupon && couponDiscount > 0 ? { couponCode: appliedCoupon.code } : {}),
+    couponDiscount,
     grandTotal,
   };
 }
@@ -143,6 +155,13 @@ export function buildWhatsAppMessage(
     '*Bill Summary:*',
     `Services Total: Rs.${bill.itemsSubtotal}`,
     `Visiting Charge: ${bill.visitingCharge > 0 ? `Rs.${bill.visitingCharge}` : 'Free'}`,
+  );
+
+  if (bill.couponDiscount > 0 && bill.couponCode) {
+    lines.push(`Coupon Applied (${bill.couponCode}): -Rs.${bill.couponDiscount}`);
+  }
+
+  lines.push(
     `Total Savings: Rs.${bill.totalSavings}`,
     `*Grand Total Payable: Rs.${bill.grandTotal}*`,
   );

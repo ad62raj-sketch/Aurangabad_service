@@ -10,7 +10,14 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../firebase.ts';
-import type { PosterItem, PriceListItem, ServiceItem, StoreData, StoreSettings } from '../types.ts';
+import type {
+  CouponItem,
+  PosterItem,
+  PriceListItem,
+  ServiceItem,
+  StoreData,
+  StoreSettings,
+} from '../types.ts';
 
 function sanitizeId(rawId: string, prefix: string): string {
   const cleaned = rawId.replace(/[^a-zA-Z0-9_\-]/g, '-').slice(0, 120);
@@ -67,6 +74,17 @@ function buildSettingsPayload(settings: StoreSettings) {
   };
 }
 
+function buildCouponPayload(coupon: CouponItem) {
+  const id = sanitizeId(coupon.id, 'coupon');
+  const code = coupon.code.trim().toUpperCase().slice(0, 40) || 'SAVE50';
+  return {
+    id,
+    code,
+    discountAmount: Math.min(100000, Math.max(0, Number(coupon.discountAmount) || 0)),
+    active: Boolean(coupon.active),
+  };
+}
+
 export interface StoreListenersResult {
   unsubscribe: () => void;
 }
@@ -74,6 +92,7 @@ export interface StoreListenersResult {
 export function subscribeToStoreData(callbacks: {
   onServices: (services: ServiceItem[], emptyInDb: boolean) => void;
   onPosters: (posters: PosterItem[], emptyInDb: boolean) => void;
+  onCoupons: (coupons: CouponItem[], emptyInDb: boolean) => void;
   onSettings: (settings: StoreSettings | null) => void;
   onError: (err: Error) => void;
 }): StoreListenersResult {
@@ -107,6 +126,21 @@ export function subscribeToStoreData(callbacks: {
     },
   );
 
+  const unsubCoupons = onSnapshot(
+    collection(db, 'coupons'),
+    (snapshot) => {
+      const list: CouponItem[] = snapshot.docs.map((d) => d.data() as CouponItem);
+      callbacks.onCoupons(list, snapshot.empty);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, 'coupons');
+      } catch (e) {
+        callbacks.onError(e instanceof Error ? e : new Error(String(e)));
+      }
+    },
+  );
+
   const unsubSettings = onSnapshot(
     doc(db, 'settings', 'store'),
     (snapshot) => {
@@ -129,6 +163,7 @@ export function subscribeToStoreData(callbacks: {
     unsubscribe: () => {
       unsubServices();
       unsubPosters();
+      unsubCoupons();
       unsubSettings();
     },
   };
@@ -216,6 +251,47 @@ export async function deletePosterInDb(posterId: string): Promise<void> {
   }
 }
 
+export async function upsertCouponInDb(coupon: CouponItem, isNew: boolean): Promise<void> {
+  const payload = buildCouponPayload(coupon);
+  const ref = doc(db, 'coupons', payload.id);
+  const path = `coupons/${payload.id}`;
+  try {
+    if (isNew) {
+      await setDoc(ref, {
+        ...payload,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      const snap = await getDoc(ref);
+      if (!snap.exists()) {
+        await setDoc(ref, {
+          ...payload,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        const { id: _ignoreId, ...updatable } = payload;
+        await updateDoc(ref, {
+          ...updatable,
+          updatedAt: serverTimestamp(),
+        });
+      }
+    }
+  } catch (error) {
+    handleFirestoreError(error, isNew ? OperationType.CREATE : OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteCouponInDb(couponId: string): Promise<void> {
+  const path = `coupons/${couponId}`;
+  try {
+    await deleteDoc(doc(db, 'coupons', couponId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
 export async function saveSettingsInDb(settings: StoreSettings): Promise<void> {
   const payload = buildSettingsPayload(settings);
   const path = 'settings/store';
@@ -252,6 +328,20 @@ export async function seedInitialStoreToDb(data: StoreData): Promise<void> {
     for (const poster of data.posters) {
       const payload = buildPosterPayload(poster);
       const ref = doc(db, 'posters', payload.id);
+      const snap = await getDoc(ref);
+      if (!snap.exists()) {
+        batch.set(ref, {
+          ...payload,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        hasWrites = true;
+      }
+    }
+
+    for (const coupon of data.coupons) {
+      const payload = buildCouponPayload(coupon);
+      const ref = doc(db, 'coupons', payload.id);
       const snap = await getDoc(ref);
       if (!snap.exists()) {
         batch.set(ref, {

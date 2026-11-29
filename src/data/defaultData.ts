@@ -6,6 +6,14 @@ export const DEFAULT_STORE_DATA: StoreData = {
     defaultVisitingCharge: 99,
     singleVisitFeePerOrder: true,
   },
+  coupons: [
+    {
+      id: 'coupon-welcome50',
+      code: 'WELCOME50',
+      discountAmount: 50,
+      active: true,
+    },
+  ],
   posters: [
     {
       id: 'poster-monsoon-care',

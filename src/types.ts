@@ -27,6 +27,13 @@ export interface PosterItem {
   active: boolean;
 }
 
+export interface CouponItem {
+  id: string;
+  code: string;
+  discountAmount: number;
+  active: boolean;
+}
+
 export interface StoreSettings {
   whatsappNumber: string;
   defaultVisitingCharge: number;
@@ -36,6 +43,7 @@ export interface StoreSettings {
 export interface StoreData {
   services: ServiceItem[];
   posters: PosterItem[];
+  coupons: CouponItem[];
   settings: StoreSettings;
 }
 

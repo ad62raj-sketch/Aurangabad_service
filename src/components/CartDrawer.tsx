@@ -1,6 +1,22 @@
 import { useState } from 'react';
-import { Check, Copy, ExternalLink, Minus, Plus, ShoppingBag, Trash2, X } from 'lucide-react';
-import type { CartEntry, CustomerBookingDetails, ServiceItem, StoreSettings } from '../types.ts';
+import {
+  Check,
+  Copy,
+  ExternalLink,
+  Minus,
+  Plus,
+  ShoppingBag,
+  Tag,
+  Trash2,
+  X,
+} from 'lucide-react';
+import type {
+  CartEntry,
+  CouponItem,
+  CustomerBookingDetails,
+  ServiceItem,
+  StoreSettings,
+} from '../types.ts';
 import { buildWhatsAppMessage, buildWhatsAppUrl, calculateBillSummary } from '../utils/whatsapp.ts';
 import { ResilientImage } from './ResilientImage.tsx';
 
@@ -8,11 +24,13 @@ interface CartDrawerProps {
   open: boolean;
   cart: CartEntry[];
   services: ServiceItem[];
+  coupons: CouponItem[];
   settings: StoreSettings;
   onClose: () => void;
   onUpdateQty: (cartKey: string, delta: number) => void;
   onRemove: (cartKey: string) => void;
   onClearCart: () => void;
+  onCouponApplied: (code: string, discountAmount: number) => void;
 }
 
 function getTodayIsoDate(): string {
@@ -27,11 +45,13 @@ export function CartDrawer({
   open,
   cart,
   services,
+  coupons,
   settings,
   onClose,
   onUpdateQty,
   onRemove,
   onClearCart,
+  onCouponApplied,
 }: CartDrawerProps) {
   const todayDate = getTodayIsoDate();
   const [customer, setCustomer] = useState<CustomerBookingDetails>({
@@ -42,6 +62,9 @@ export function CartDrawer({
     preferredTime: '10:00',
     notes: '',
   });
+  const [selectedCouponId, setSelectedCouponId] = useState<string | null>(null);
+  const [couponCodeInput, setCouponCodeInput] = useState('');
+  const [couponError, setCouponError] = useState('');
   const [formError, setFormError] = useState('');
   const [submittedBooking, setSubmittedBooking] = useState<{
     message: string;
@@ -82,7 +105,43 @@ export function CartDrawer({
     })
     .filter((item): item is NonNullable<typeof item> => item !== null);
 
-  const bill = calculateBillSummary(cart, services, settings);
+  const activeCoupons = coupons.filter((c) => c.active && c.discountAmount > 0);
+  const appliedCoupon =
+    selectedCouponId !== null
+      ? activeCoupons.find((c) => c.id === selectedCouponId) ?? null
+      : null;
+
+  const bill = calculateBillSummary(cart, services, settings, appliedCoupon);
+
+  const applyCouponRecord = (coupon: CouponItem) => {
+    setCouponError('');
+    setSelectedCouponId(coupon.id);
+    setCouponCodeInput(coupon.code);
+    const updatedBill = calculateBillSummary(cart, services, settings, coupon);
+    if (updatedBill.couponDiscount > 0) {
+      onCouponApplied(coupon.code, updatedBill.couponDiscount);
+    }
+  };
+
+  const handleManualCouponApply = () => {
+    const query = couponCodeInput.trim().toUpperCase();
+    if (!query) {
+      setCouponError('Please enter or select a coupon code.');
+      return;
+    }
+    const match = activeCoupons.find((c) => c.code.trim().toUpperCase() === query);
+    if (!match) {
+      setCouponError('Coupon code is invalid or currently inactive.');
+      return;
+    }
+    applyCouponRecord(match);
+  };
+
+  const handleRemoveCoupon = () => {
+    setSelectedCouponId(null);
+    setCouponCodeInput('');
+    setCouponError('');
+  };
 
   const handleBookNow = (e: React.FormEvent) => {
     e.preventDefault();
@@ -147,6 +206,9 @@ export function CartDrawer({
 
   const handleResetAfterBooking = () => {
     setSubmittedBooking(null);
+    setSelectedCouponId(null);
+    setCouponCodeInput('');
+    setCouponError('');
     onClearCart();
     onClose();
   };
@@ -328,6 +390,95 @@ export function CartDrawer({
                 )}
               </div>
 
+              {/* Apply Coupon Section */}
+              <div className="border border-emerald-200 rounded-xl p-4 bg-emerald-50/50 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Tag className="w-4 h-4 text-[#0F766E]" />
+                    <h3 className="font-display text-sm font-bold text-zinc-900">
+                      Apply Coupon
+                    </h3>
+                  </div>
+                  {appliedCoupon && (
+                    <button
+                      type="button"
+                      onClick={handleRemoveCoupon}
+                      className="text-xs font-semibold text-red-600 hover:text-red-700 cursor-pointer"
+                    >
+                      Remove
+                    </button>
+                  )}
+                </div>
+
+                {activeCoupons.length > 0 && (
+                  <div className="space-y-1.5">
+                    <p className="text-[11px] font-medium text-zinc-600">
+                      Select an offer coupon:
+                    </p>
+                    <div className="flex flex-wrap gap-2">
+                      {activeCoupons.map((coupon) => {
+                        const isSelected = appliedCoupon?.id === coupon.id;
+                        return (
+                          <button
+                            key={coupon.id}
+                            type="button"
+                            onClick={() =>
+                              isSelected ? handleRemoveCoupon() : applyCouponRecord(coupon)
+                            }
+                            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-all cursor-pointer tabular-nums ${
+                              isSelected
+                                ? 'bg-[#0F766E] text-white border-[#0F766E] shadow-xs'
+                                : 'bg-white text-zinc-800 border-emerald-300 hover:border-[#0F766E]'
+                            }`}
+                          >
+                            <span className="font-mono font-bold">{coupon.code}</span>
+                            <span className={isSelected ? 'text-emerald-100' : 'text-[#0F766E]'}>
+                              (-₹{coupon.discountAmount})
+                            </span>
+                            {isSelected && <Check className="w-3.5 h-3.5" />}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    value={couponCodeInput}
+                    onChange={(e) => {
+                      setCouponCodeInput(e.target.value.toUpperCase());
+                      if (couponError) setCouponError('');
+                    }}
+                    placeholder="Or enter coupon code"
+                    aria-label="Enter coupon code"
+                    className="flex-1 min-w-0 px-3 py-2 text-xs font-mono uppercase bg-white border border-zinc-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F766E]"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleManualCouponApply}
+                    className="px-3.5 py-2 text-xs font-semibold text-white bg-[#18181B] hover:bg-[#0F766E] rounded-lg transition-colors shrink-0 cursor-pointer"
+                  >
+                    Apply
+                  </button>
+                </div>
+
+                {couponError && (
+                  <p className="text-xs font-medium text-red-600">{couponError}</p>
+                )}
+
+                {appliedCoupon && bill.couponDiscount > 0 && (
+                  <div className="flex items-center gap-2 text-xs font-semibold text-[#0F766E] bg-white border border-emerald-200 rounded-lg px-3 py-2 tabular-nums">
+                    <Check className="w-4 h-4 shrink-0" />
+                    <span>
+                      Coupon <strong>{appliedCoupon.code}</strong> applied — ₹{bill.couponDiscount} minus!
+                    </span>
+                  </div>
+                )}
+              </div>
+
+              {/* Bill Summary */}
               <div className="border border-zinc-200 rounded-xl p-4 bg-zinc-50 space-y-2 text-sm">
                 <div className="flex justify-between text-zinc-600">
                   <span>Services Total</span>
@@ -339,10 +490,16 @@ export function CartDrawer({
                     {bill.visitingCharge > 0 ? `₹${bill.visitingCharge}` : 'Free'}
                   </span>
                 </div>
+                {bill.couponDiscount > 0 && bill.couponCode && (
+                  <div className="flex justify-between text-[#0F766E] font-semibold">
+                    <span>Coupon ({bill.couponCode})</span>
+                    <span className="font-mono tabular-nums">-₹{bill.couponDiscount}</span>
+                  </div>
+                )}
                 {bill.totalSavings > 0 && (
-                  <div className="flex justify-between text-[#0F766E] font-medium">
-                    <span>Discount Savings</span>
-                    <span className="font-mono tabular-nums">-₹{bill.totalSavings}</span>
+                  <div className="flex justify-between text-emerald-700 text-xs font-medium">
+                    <span>Total Savings</span>
+                    <span className="font-mono tabular-nums">₹{bill.totalSavings}</span>
                   </div>
                 )}
                 <div className="pt-2 border-t border-zinc-200 flex justify-between font-bold text-zinc-900 text-base">
