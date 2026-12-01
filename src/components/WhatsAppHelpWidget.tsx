@@ -4,10 +4,9 @@ import { buildWhatsAppUrl } from '../utils/whatsapp.ts';
 
 interface WhatsAppHelpWidgetProps {
   whatsappNumber: string;
-  shiftUp?: boolean;
 }
 
-export function WhatsAppHelpWidget({ whatsappNumber, shiftUp = false }: WhatsAppHelpWidgetProps) {
+export function WhatsAppHelpWidget({ whatsappNumber }: WhatsAppHelpWidgetProps) {
   const helpUrl = buildWhatsAppUrl(
     whatsappNumber,
     'Hello Aurangabad Service! May I get help with booking a home service?',
@@ -15,48 +14,30 @@ export function WhatsAppHelpWidget({ whatsappNumber, shiftUp = false }: WhatsApp
 
   return (
     <motion.div
-      initial={{ opacity: 0, y: 16, scale: 0.94 }}
-      animate={{ opacity: 1, y: 0, scale: 1 }}
+      initial={{ opacity: 0, x: -16, scale: 0.94 }}
+      animate={{ opacity: 1, x: 0, scale: 1 }}
       transition={{ duration: 0.25, ease: 'easeOut' }}
-      className={`fixed right-4 z-40 transition-all duration-200 ${
-        shiftUp ? 'bottom-36' : 'bottom-16'
-      }`}
+      className="fixed left-2.5 sm:left-4 top-1/2 -translate-y-1/2 z-40"
     >
       <a
         href={helpUrl}
         target="_blank"
         rel="noopener noreferrer"
         aria-label="May I help you? Chat with us on WhatsApp"
-        className="group flex items-center gap-2.5 focus:outline-none"
+        className="group flex items-center gap-2 sm:gap-2.5 focus:outline-none"
       >
-        {/* Floating "May I help you?" Pop-up Speech Bubble */}
-        <div className="relative bg-white border border-zinc-200 group-hover:border-[#25D366] rounded-2xl shadow-lg group-hover:shadow-xl px-3.5 py-2 transition-all">
-          <p className="font-display text-xs sm:text-sm font-bold text-zinc-900 leading-tight whitespace-nowrap">
-            May I help you?
-          </p>
-          <p className="text-[11px] font-semibold text-[#128C7E] flex items-center gap-1 mt-0.5 whitespace-nowrap">
-            <MessageCircle className="w-3 h-3 fill-[#25D366] text-[#25D366]" />
-            <span>Chat on WhatsApp</span>
-          </p>
-          {/* Speech bubble pointer */}
-          <span
-            aria-hidden="true"
-            className="absolute -right-1.5 top-1/2 -translate-y-1/2 w-3 h-3 bg-white border-r border-t border-zinc-200 group-hover:border-[#25D366] rotate-45"
-          />
-        </div>
-
         {/* Circular Avatar with Person Illustration */}
-        <div className="relative w-14 h-14 rounded-full bg-gradient-to-br from-[#0F766E] to-[#10B981] border-2 border-white shadow-xl group-hover:scale-105 transition-transform flex items-center justify-center shrink-0">
+        <div className="relative w-12 h-12 sm:w-14 sm:h-14 rounded-full bg-gradient-to-br from-[#0F766E] to-[#10B981] border-2 border-white shadow-xl group-hover:scale-105 transition-transform flex items-center justify-center shrink-0">
           {/* Online Green Pulse Dot */}
           <span
             aria-hidden="true"
-            className="absolute top-0 right-0 w-3.5 h-3.5 rounded-full bg-[#25D366] border-2 border-white"
+            className="absolute top-0 right-0 w-3 h-3 sm:w-3.5 sm:h-3.5 rounded-full bg-[#25D366] border-2 border-white"
           />
 
           {/* Friendly Helper Person SVG inside Circle */}
           <svg
             viewBox="0 0 64 64"
-            className="w-11 h-11"
+            className="w-9 h-9 sm:w-11 sm:h-11"
             fill="none"
             aria-hidden="true"
           >
@@ -67,7 +48,13 @@ export function WhatsAppHelpWidget({ whatsappNumber, shiftUp = false }: WhatsApp
               fillOpacity="0.95"
             />
             {/* Collar Detail */}
-            <path d="M27 40 L32 46 L37 40" stroke="#0F766E" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+            <path
+              d="M27 40 L32 46 L37 40"
+              stroke="#0F766E"
+              strokeWidth="2.2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
             {/* Neck */}
             <rect x="28" y="34" width="8" height="8" rx="3" fill="#FCD5B5" />
             {/* Head / Face */}
@@ -103,6 +90,22 @@ export function WhatsAppHelpWidget({ whatsappNumber, shiftUp = false }: WhatsApp
               strokeLinecap="round"
             />
           </svg>
+        </div>
+
+        {/* Floating "May I help you?" Pop-up Speech Bubble */}
+        <div className="relative bg-white border border-zinc-200 group-hover:border-[#25D366] rounded-2xl shadow-lg group-hover:shadow-xl px-2.5 py-1.5 sm:px-3.5 sm:py-2 transition-all">
+          <p className="font-display text-xs sm:text-sm font-bold text-zinc-900 leading-tight whitespace-nowrap">
+            May I help you?
+          </p>
+          <p className="text-[10px] sm:text-[11px] font-semibold text-[#128C7E] flex items-center gap-1 mt-0.5 whitespace-nowrap">
+            <MessageCircle className="w-3 h-3 fill-[#25D366] text-[#25D366]" />
+            <span>Chat on WhatsApp</span>
+          </p>
+          {/* Left-pointing speech bubble pointer */}
+          <span
+            aria-hidden="true"
+            className="absolute -left-1.5 top-1/2 -translate-y-1/2 w-3 h-3 bg-white border-l border-b border-zinc-200 group-hover:border-[#25D366] rotate-45"
+          />
         </div>
       </a>
     </motion.div>

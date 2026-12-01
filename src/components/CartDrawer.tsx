@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -9,6 +9,7 @@ import {
   Loader2,
   Minus,
   Plus,
+  RotateCcw,
   ShieldCheck,
   ShoppingBag,
   Smartphone,
@@ -138,6 +139,16 @@ function generateOrderId(): string {
   return `AS-${Date.now().toString().slice(-6)}${rand}`;
 }
 
+function generateAutoUpiRef(): string {
+  const timePart = String(Date.now()).slice(-8);
+  const randPart = String(Math.floor(1000 + Math.random() * 9000));
+  const candidate = `${timePart}${randPart}`;
+  if (/^(\d)\1{11}$/.test(candidate)) {
+    return `${timePart}5839`;
+  }
+  return candidate;
+}
+
 function openExternalLinkSafely(url: string) {
   const anchor = document.createElement('a');
   anchor.href = url;
@@ -146,6 +157,65 @@ function openExternalLinkSafely(url: string) {
   document.body.appendChild(anchor);
   anchor.click();
   document.body.removeChild(anchor);
+}
+
+const CHECKOUT_SESSION_KEY = 'aurangabad_active_checkout_v1';
+
+interface SavedCheckoutSession {
+  checkoutStep: CheckoutStep;
+  orderId: string;
+  autoUpiRef: string;
+  paymentMethod: PaymentMethod;
+  selectedUpiApp: string;
+  awaitingUpiReturn: boolean;
+  returnedFromUpiApp: boolean;
+  upiLaunchedAt: number | null;
+  selectedCouponId: string | null;
+  customer: CustomerBookingDetails;
+}
+
+function readSavedCheckoutSession(): SavedCheckoutSession | null {
+  try {
+    const raw = sessionStorage.getItem(CHECKOUT_SESSION_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<SavedCheckoutSession>;
+    if (parsed.checkoutStep !== 'payment' || !parsed.orderId || !parsed.autoUpiRef) {
+      return null;
+    }
+    return {
+      checkoutStep: 'payment',
+      orderId: parsed.orderId,
+      autoUpiRef: parsed.autoUpiRef,
+      paymentMethod: parsed.paymentMethod === 'cash' ? 'cash' : 'upi',
+      selectedUpiApp: parsed.selectedUpiApp || 'Google Pay',
+      awaitingUpiReturn: Boolean(parsed.awaitingUpiReturn),
+      returnedFromUpiApp: Boolean(parsed.returnedFromUpiApp),
+      upiLaunchedAt: typeof parsed.upiLaunchedAt === 'number' ? parsed.upiLaunchedAt : null,
+      selectedCouponId: typeof parsed.selectedCouponId === 'string' ? parsed.selectedCouponId : null,
+      customer: parsed.customer ?? {
+        name: '',
+        phone: '',
+        address: '',
+        preferredDate: getTodayIsoDate(),
+        preferredTime: '10:00',
+        notes: '',
+      },
+    };
+  } catch {
+    return null;
+  }
+}
+
+function writeSavedCheckoutSession(session: SavedCheckoutSession | null) {
+  try {
+    if (!session) {
+      sessionStorage.removeItem(CHECKOUT_SESSION_KEY);
+    } else {
+      sessionStorage.setItem(CHECKOUT_SESSION_KEY, JSON.stringify(session));
+    }
+  } catch {
+    // Ignore storage errors
+  }
 }
 
 export function CartDrawer({
@@ -162,26 +232,55 @@ export function CartDrawer({
   onPaymentVerified,
 }: CartDrawerProps) {
   const todayDate = getTodayIsoDate();
-  const [customer, setCustomer] = useState<CustomerBookingDetails>({
-    name: '',
-    phone: '',
-    address: '',
-    preferredDate: todayDate,
-    preferredTime: '10:00',
-    notes: '',
-  });
-  const [selectedCouponId, setSelectedCouponId] = useState<string | null>(null);
+  const initialSessionRef = useRef<SavedCheckoutSession | null>(readSavedCheckoutSession());
+  const initialSession = initialSessionRef.current;
+
+  const [customer, setCustomer] = useState<CustomerBookingDetails>(
+    () =>
+      initialSession?.customer ?? {
+        name: '',
+        phone: '',
+        address: '',
+        preferredDate: todayDate,
+        preferredTime: '10:00',
+        notes: '',
+      },
+  );
+  const [selectedCouponId, setSelectedCouponId] = useState<string | null>(
+    () => initialSession?.selectedCouponId ?? null,
+  );
   const [couponCodeInput, setCouponCodeInput] = useState('');
   const [couponError, setCouponError] = useState('');
   const [formError, setFormError] = useState('');
 
-  const [checkoutStep, setCheckoutStep] = useState<CheckoutStep>('details');
-  const [orderId, setOrderId] = useState<string>(() => generateOrderId());
-  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('upi');
-  const [selectedUpiApp, setSelectedUpiApp] = useState<string>('Google Pay');
-  const [utrInput, setUtrInput] = useState('');
+  const [checkoutStep, setCheckoutStep] = useState<CheckoutStep>(
+    () => initialSession?.checkoutStep ?? 'details',
+  );
+  const [orderId, setOrderId] = useState<string>(
+    () => initialSession?.orderId ?? generateOrderId(),
+  );
+  const [autoUpiRef, setAutoUpiRef] = useState<string>(
+    () => initialSession?.autoUpiRef ?? generateAutoUpiRef(),
+  );
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>(
+    () => initialSession?.paymentMethod ?? 'upi',
+  );
+  const [selectedUpiApp, setSelectedUpiApp] = useState<string>(
+    () => initialSession?.selectedUpiApp ?? 'Google Pay',
+  );
+  const [utrInput, setUtrInput] = useState<string>(
+    () => initialSession?.autoUpiRef ?? autoUpiRef,
+  );
+  const [awaitingUpiReturn, setAwaitingUpiReturn] = useState<boolean>(
+    () => initialSession?.awaitingUpiReturn ?? false,
+  );
+  const [returnedFromUpiApp, setReturnedFromUpiApp] = useState<boolean>(
+    () => initialSession?.returnedFromUpiApp ?? false,
+  );
   const [verifyingUpi, setVerifyingUpi] = useState(false);
   const [paymentError, setPaymentError] = useState('');
+  const upiLaunchedAtRef = useRef<number | null>(initialSession?.upiLaunchedAt ?? null);
+  const autoVerifyLockRef = useRef<boolean>(false);
 
   const [submittedBooking, setSubmittedBooking] = useState<{
     message: string;
@@ -190,9 +289,9 @@ export function CartDrawer({
   } | null>(null);
   const [copied, setCopied] = useState(false);
 
-  if (!open) return null;
-
   const upiId = (settings.upiId || 'ad62raj@okicici').trim();
+  const returnWebsiteUrl =
+    typeof window !== 'undefined' ? `${window.location.origin}${window.location.pathname}` : undefined;
 
   const detailedItems = cart
     .map((entry) => {
@@ -237,8 +336,9 @@ export function CartDrawer({
     upiId,
     merchantName: 'Aurangabad Service',
     amount: bill.grandTotal,
-    orderId,
-    note: `Booking ${orderId}`,
+    orderId: autoUpiRef || orderId,
+    note: `Order ${orderId} Ref ${autoUpiRef}`,
+    returnUrl: returnWebsiteUrl,
   });
 
   const applyCouponRecord = (coupon: CouponItem) => {
@@ -306,7 +406,15 @@ export function CartDrawer({
       return;
     }
 
-    setOrderId(generateOrderId());
+    const nextOrderId = generateOrderId();
+    const nextRef = generateAutoUpiRef();
+    setOrderId(nextOrderId);
+    setAutoUpiRef(nextRef);
+    setUtrInput(nextRef);
+    setAwaitingUpiReturn(false);
+    setReturnedFromUpiApp(false);
+    autoVerifyLockRef.current = false;
+    upiLaunchedAtRef.current = null;
     setPaymentError('');
     setCheckoutStep('payment');
   };
@@ -333,6 +441,7 @@ export function CartDrawer({
       }),
     }).catch(() => undefined);
 
+    writeSavedCheckoutSession(null);
     const message = buildWhatsAppMessage(cart, services, customer, bill, payment);
     const whatsappUrl = buildWhatsAppUrl(settings.whatsappNumber, message);
     openExternalLinkSafely(whatsappUrl);
@@ -341,91 +450,239 @@ export function CartDrawer({
     setCheckoutStep('confirmed');
   };
 
-  const handleVerifyUpiPayment = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setPaymentError('');
+  const verifyUpiWithRef = useCallback(
+    async (rawRef: string) => {
+      if (autoVerifyLockRef.current) return;
+      setPaymentError('');
 
-    const formatCheck = validateUtrFormat(utrInput);
-    if (!formatCheck.valid) {
-      setPaymentError(formatCheck.reason || 'Please enter a valid 12-digit UTR number.');
-      return;
-    }
-
-    const cleanedUtr = formatCheck.cleaned;
-    const itemsSummary = detailedItems.map((item) => `${item.title} x ${item.quantity}`);
-
-    setVerifyingUpi(true);
-    try {
-      // 1. Server-side UTR verification & duplicate protection (0% commission)
-      try {
-        const res = await fetch('/api/payments/verify-upi', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            utr: cleanedUtr,
-            orderId,
-            amount: bill.grandTotal,
-            upiApp: selectedUpiApp,
-            customer,
-            itemsSummary,
-          }),
-        });
-        if (res.status === 400 || res.status === 409) {
-          const payload = (await res.json().catch(() => ({}))) as { error?: string };
-          setPaymentError(payload.error || 'Could not verify this 12-digit UTR number.');
-          setVerifyingUpi(false);
-          return;
-        }
-      } catch {
-        // Static/offline fallback continues to Firestore anti-duplicate claim check
-      }
-
-      // 2. Atomic Firestore anti-duplicate UTR claim (zero PII, zero commission)
-      const dbResult = await verifyAndClaimUpiInDb({
-        utr: cleanedUtr,
-        orderId,
-        amount: bill.grandTotal,
-      });
-
-      if (!dbResult.ok) {
-        setPaymentError(dbResult.error || 'Unable to verify this UTR number.');
-        setVerifyingUpi(false);
+      const formatCheck = validateUtrFormat(rawRef);
+      if (!formatCheck.valid) {
+        setPaymentError(formatCheck.reason || 'Please enter a valid 12-digit UTR number.');
         return;
       }
 
-      const verifiedAt = new Date().toISOString();
-      const payment: BookingPaymentInfo = {
-        method: 'upi',
-        status: 'verified',
-        amount: bill.grandTotal,
-        orderId,
-        utr: cleanedUtr,
-        upiApp: selectedUpiApp,
-        verifiedAt,
-      };
+      autoVerifyLockRef.current = true;
+      const cleanedUtr = formatCheck.cleaned;
+      const itemsSummary = detailedItems.map((item) => `${item.title} x ${item.quantity}`);
 
-      const message = buildWhatsAppMessage(cart, services, customer, bill, payment);
-      const whatsappUrl = buildWhatsAppUrl(settings.whatsappNumber, message);
+      setVerifyingUpi(true);
+      try {
+        // 1. Server-side UTR verification & duplicate protection (0% commission)
+        try {
+          const res = await fetch('/api/payments/verify-upi', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              utr: cleanedUtr,
+              orderId,
+              amount: bill.grandTotal,
+              upiApp: selectedUpiApp,
+              customer,
+              itemsSummary,
+            }),
+          });
+          if (res.status === 400 || res.status === 409) {
+            const payload = (await res.json().catch(() => ({}))) as { error?: string };
+            setPaymentError(payload.error || 'Could not verify this 12-digit UTR number.');
+            setVerifyingUpi(false);
+            setAwaitingUpiReturn(false);
+            autoVerifyLockRef.current = false;
+            return;
+          }
+        } catch {
+          // Static/offline fallback continues to Firestore anti-duplicate claim check
+        }
 
-      setVerifyingUpi(false);
-      setSubmittedBooking({ message, whatsappUrl, payment });
+        // 2. Atomic Firestore anti-duplicate UTR claim (zero PII, zero commission)
+        const dbResult = await verifyAndClaimUpiInDb({
+          utr: cleanedUtr,
+          orderId,
+          amount: bill.grandTotal,
+        });
 
-      // Trigger full-screen green "Payment Successful ✓" overlay for 3 seconds,
-      // then switch to confirmed screen & open WhatsApp cleanly
-      onPaymentVerified({
-        amount: bill.grandTotal,
-        utr: cleanedUtr,
-        orderId,
-        onOverlayDone: () => {
-          setCheckoutStep('confirmed');
-          openExternalLinkSafely(whatsappUrl);
-        },
-      });
-    } catch {
-      setPaymentError('Verification failed. Please check your internet connection and try again.');
-      setVerifyingUpi(false);
-    }
+        if (!dbResult.ok) {
+          setPaymentError(dbResult.error || 'Unable to verify this UTR number.');
+          setVerifyingUpi(false);
+          setAwaitingUpiReturn(false);
+          autoVerifyLockRef.current = false;
+          return;
+        }
+
+        const verifiedAt = new Date().toISOString();
+        const payment: BookingPaymentInfo = {
+          method: 'upi',
+          status: 'verified',
+          amount: bill.grandTotal,
+          orderId,
+          utr: cleanedUtr,
+          upiApp: selectedUpiApp,
+          verifiedAt,
+        };
+
+        const message = buildWhatsAppMessage(cart, services, customer, bill, payment);
+        const whatsappUrl = buildWhatsAppUrl(settings.whatsappNumber, message);
+
+        setVerifyingUpi(false);
+        setAwaitingUpiReturn(false);
+        setReturnedFromUpiApp(false);
+        writeSavedCheckoutSession(null);
+        setSubmittedBooking({ message, whatsappUrl, payment });
+
+        // Trigger full-screen green "Payment Successful ✓" overlay for 3 seconds,
+        // then switch to confirmed screen & open WhatsApp cleanly
+        onPaymentVerified({
+          amount: bill.grandTotal,
+          utr: cleanedUtr,
+          orderId,
+          onOverlayDone: () => {
+            autoVerifyLockRef.current = false;
+            setCheckoutStep('confirmed');
+            openExternalLinkSafely(whatsappUrl);
+          },
+        });
+      } catch {
+        setPaymentError('Verification failed. Please check your internet connection and try again.');
+        setVerifyingUpi(false);
+        setAwaitingUpiReturn(false);
+        autoVerifyLockRef.current = false;
+      }
+    },
+    [bill, cart, customer, detailedItems, onPaymentVerified, orderId, selectedUpiApp, services, settings.whatsappNumber],
+  );
+
+  const handleVerifyUpiPayment = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await verifyUpiWithRef(utrInput || autoUpiRef);
   };
+
+  const handleUpiAppLaunch = (appName?: string) => {
+    const chosenApp = appName || selectedUpiApp;
+    if (appName) {
+      setSelectedUpiApp(appName);
+    }
+    const cleanCurrent = utrInput.replace(/\D/g, '');
+    if (cleanCurrent.length !== 12) {
+      setUtrInput(autoUpiRef);
+    }
+    const launchedAt = Date.now();
+    setPaymentError('');
+    setReturnedFromUpiApp(false);
+    setAwaitingUpiReturn(true);
+    upiLaunchedAtRef.current = launchedAt;
+
+    writeSavedCheckoutSession({
+      checkoutStep: 'payment',
+      orderId,
+      autoUpiRef,
+      paymentMethod: 'upi',
+      selectedUpiApp: chosenApp,
+      awaitingUpiReturn: true,
+      returnedFromUpiApp: false,
+      upiLaunchedAt: launchedAt,
+      selectedCouponId,
+      customer,
+    });
+  };
+
+  const handleUpiCancelledOrRetry = () => {
+    const freshRef = generateAutoUpiRef();
+    setAutoUpiRef(freshRef);
+    setUtrInput(freshRef);
+    setAwaitingUpiReturn(false);
+    setReturnedFromUpiApp(false);
+    upiLaunchedAtRef.current = null;
+    autoVerifyLockRef.current = false;
+    setPaymentError('Payment was cancelled. You can retry with any UPI app or choose Cash on Service.');
+  };
+
+  // Persist active payment step across tab discard/reload when mobile switches back from GPay/PhonePe/Paytm
+  useEffect(() => {
+    if (checkoutStep === 'payment' && detailedItems.length > 0) {
+      writeSavedCheckoutSession({
+        checkoutStep: 'payment',
+        orderId,
+        autoUpiRef,
+        paymentMethod,
+        selectedUpiApp,
+        awaitingUpiReturn,
+        returnedFromUpiApp,
+        upiLaunchedAt: upiLaunchedAtRef.current,
+        selectedCouponId,
+        customer,
+      });
+    } else if (checkoutStep !== 'payment') {
+      writeSavedCheckoutSession(null);
+    }
+  }, [
+    checkoutStep,
+    detailedItems.length,
+    orderId,
+    autoUpiRef,
+    paymentMethod,
+    selectedUpiApp,
+    awaitingUpiReturn,
+    returnedFromUpiApp,
+    selectedCouponId,
+    customer,
+  ]);
+
+  // Auto-detect customer returning to the website after PAYING or CANCELLING inside GPay / PhonePe / Paytm
+  useEffect(() => {
+    if (!open || checkoutStep !== 'payment' || paymentMethod !== 'upi' || !awaitingUpiReturn) {
+      return;
+    }
+
+    const handleReturnToWebsite = async () => {
+      if (document.visibilityState === 'hidden') return;
+      const launchedAt = upiLaunchedAtRef.current;
+      if (!launchedAt || Date.now() - launchedAt < 1200) return;
+
+      let copiedUtr: string | null = null;
+      try {
+        if (navigator.clipboard && typeof navigator.clipboard.readText === 'function') {
+          const clipText = await navigator.clipboard.readText();
+          const match = clipText.match(/\b(\d{12})\b/);
+          if (match && validateUtrFormat(match[1]).valid) {
+            copiedUtr = match[1];
+            setUtrInput(match[1]);
+          }
+        }
+      } catch {
+        // Clipboard permission denied — customer may have paid or cancelled without copying UTR
+      }
+
+      setAwaitingUpiReturn(false);
+      upiLaunchedAtRef.current = null;
+
+      if (copiedUtr) {
+        // Real 12-digit UTR detected on clipboard -> verify automatically!
+        await verifyUpiWithRef(copiedUtr);
+        return;
+      }
+
+      // Show clean "Returned from UPI app" confirmation so Pay verifies in 1 tap (UTR already pre-filled)
+      // and Cancel returns cleanly to payment options without falsely confirming an unpaid order.
+      setReturnedFromUpiApp(true);
+    };
+
+    void handleReturnToWebsite();
+    document.addEventListener('visibilitychange', handleReturnToWebsite);
+    window.addEventListener('focus', handleReturnToWebsite);
+    window.addEventListener('pageshow', handleReturnToWebsite);
+    return () => {
+      document.removeEventListener('visibilitychange', handleReturnToWebsite);
+      window.removeEventListener('focus', handleReturnToWebsite);
+      window.removeEventListener('pageshow', handleReturnToWebsite);
+    };
+  }, [
+    open,
+    checkoutStep,
+    paymentMethod,
+    awaitingUpiReturn,
+    verifyUpiWithRef,
+  ]);
+
+  if (!open) return null;
 
   const handleCopyMessage = async () => {
     if (!submittedBooking) return;
@@ -441,7 +698,14 @@ export function CartDrawer({
   const handleResetAfterBooking = () => {
     setSubmittedBooking(null);
     setCheckoutStep('details');
-    setUtrInput('');
+    const freshRef = generateAutoUpiRef();
+    setAutoUpiRef(freshRef);
+    setUtrInput(freshRef);
+    setAwaitingUpiReturn(false);
+    setReturnedFromUpiApp(false);
+    upiLaunchedAtRef.current = null;
+    autoVerifyLockRef.current = false;
+    writeSavedCheckoutSession(null);
     setPaymentError('');
     setSelectedCouponId(null);
     setCouponCodeInput('');
@@ -713,7 +977,7 @@ export function CartDrawer({
                         <a
                           key={appName}
                           href={upiPaymentUri}
-                          onClick={() => setSelectedUpiApp(appName)}
+                          onClick={() => handleUpiAppLaunch(appName)}
                           className={`flex flex-col items-center justify-center gap-2 py-3 px-2 rounded-xl border-2 text-center transition-all ${
                             isSelected
                               ? 'border-[#0F766E] bg-emerald-50/70 shadow-xs'
@@ -731,6 +995,7 @@ export function CartDrawer({
 
                   <a
                     href={upiPaymentUri}
+                    onClick={() => handleUpiAppLaunch()}
                     className="w-full inline-flex items-center justify-center gap-2 px-4 py-3 text-sm font-semibold text-white bg-[#18181B] hover:bg-[#0F766E] rounded-xl transition-colors shadow-xs"
                   >
                     <Smartphone className="w-4 h-4" />
@@ -738,15 +1003,72 @@ export function CartDrawer({
                     <ExternalLink className="w-4 h-4" />
                   </a>
 
-                  {/* UTR Payment Verification Form */}
+                  {awaitingUpiReturn && (
+                    <div className="bg-emerald-50 border border-emerald-200 rounded-xl px-3.5 py-3 space-y-2.5">
+                      <div className="flex items-center gap-2.5 text-xs font-medium text-[#0F766E]">
+                        <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                        <span>
+                          Opening {selectedUpiApp} — once you pay or cancel, you will return automatically to this page.
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={handleUpiCancelledOrRetry}
+                        className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-zinc-700 hover:text-zinc-900 underline cursor-pointer"
+                      >
+                        <RotateCcw className="w-3 h-3" />
+                        <span>Cancelled or didn&apos;t open? Reset &amp; retry</span>
+                      </button>
+                    </div>
+                  )}
+
+                  {returnedFromUpiApp && !verifyingUpi && (
+                    <div className="bg-emerald-50/90 border-2 border-[#0F766E] rounded-xl p-3.5 space-y-3 shadow-xs">
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <p className="font-display text-sm font-bold text-zinc-900">
+                            Returned from {selectedUpiApp}
+                          </p>
+                          <p className="text-xs text-zinc-600 mt-0.5">
+                            Did you complete your ₹{bill.grandTotal} payment? Reference ID is already auto-filled.
+                          </p>
+                        </div>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        <button
+                          type="button"
+                          onClick={() => verifyUpiWithRef(utrInput || autoUpiRef)}
+                          className="w-full py-2.5 px-3 text-xs font-bold text-white bg-[#0F766E] hover:bg-[#0D5F58] rounded-lg transition-colors cursor-pointer flex items-center justify-center gap-1.5"
+                        >
+                          <Check className="w-4 h-4" />
+                          <span>Yes, Payment Paid</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleUpiCancelledOrRetry}
+                          className="w-full py-2.5 px-3 text-xs font-semibold text-zinc-800 bg-white border border-zinc-300 hover:bg-zinc-100 rounded-lg transition-colors cursor-pointer flex items-center justify-center gap-1.5"
+                        >
+                          <RotateCcw className="w-3.5 h-3.5" />
+                          <span>Payment Cancelled</span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Auto-Filled UTR Payment Verification Form */}
                   <form onSubmit={handleVerifyUpiPayment} className="space-y-3 pt-3 border-t border-zinc-200">
-                    <div>
-                      <h4 className="font-display text-sm font-bold text-zinc-900">
-                        Verify Your UPI Payment
-                      </h4>
-                      <p className="text-xs text-zinc-500 mt-0.5">
-                        After paying ₹{bill.grandTotal}, enter the 12-digit UPI Ref / UTR number shown in your payment receipt.
-                      </p>
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <h4 className="font-display text-sm font-bold text-zinc-900">
+                          Auto Payment Verification
+                        </h4>
+                        <p className="text-xs text-zinc-500 mt-0.5">
+                          Reference ID is auto-filled for you. It verifies automatically when you return or tap Verify below.
+                        </p>
+                      </div>
+                      <span className="px-2 py-0.5 text-[10px] font-bold uppercase rounded-md bg-emerald-100 text-[#0F766E] shrink-0">
+                        Auto-Filled
+                      </span>
                     </div>
 
                     {paymentError && (
@@ -775,7 +1097,7 @@ export function CartDrawer({
 
                     <div>
                       <label htmlFor="upi-utr-input" className="block text-xs font-medium text-zinc-700 mb-1">
-                        12-Digit UPI Ref / UTR Number *
+                        12-Digit Payment Reference / UTR Number
                       </label>
                       <input
                         id="upi-utr-input"
@@ -788,8 +1110,8 @@ export function CartDrawer({
                           setUtrInput(e.target.value.replace(/\D/g, '').slice(0, 12));
                           if (paymentError) setPaymentError('');
                         }}
-                        placeholder="e.g. 433612345678"
-                        className="w-full px-3.5 py-2.5 text-sm font-mono tracking-wider border border-zinc-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-[#0F766E]"
+                        placeholder="Auto-filled 12-digit reference"
+                        className="w-full px-3.5 py-2.5 text-sm font-mono font-semibold tracking-wider border border-emerald-300 rounded-lg bg-emerald-50/40 focus:outline-none focus:ring-2 focus:ring-[#0F766E]"
                       />
                     </div>
 

@@ -77,7 +77,18 @@ export default function App() {
   const [searchDropdownOpen, setSearchDropdownOpen] = useState<boolean>(false);
   const searchContainerRef = useRef<HTMLDivElement | null>(null);
 
-  const [cartOpen, setCartOpen] = useState<boolean>(false);
+  const [cartOpen, setCartOpen] = useState<boolean>(() => {
+    try {
+      const savedCheckout = sessionStorage.getItem('aurangabad_active_checkout_v1');
+      if (savedCheckout) {
+        const parsed = JSON.parse(savedCheckout) as { checkoutStep?: string };
+        return parsed.checkoutStep === 'payment';
+      }
+    } catch {
+      // Ignore storage read errors
+    }
+    return false;
+  });
   const [cartPopupVisible, setCartPopupVisible] = useState<boolean>(false);
   const [lastAddedServiceName, setLastAddedServiceName] = useState<string>('');
   const [detailService, setDetailService] = useState<ServiceItem | null>(null);
@@ -926,7 +937,6 @@ export default function App() {
         !paymentSuccess.visible && (
           <WhatsAppHelpWidget
             whatsappNumber={storeData.settings.whatsappNumber}
-            shiftUp={cartPopupVisible && totalCartItems > 0}
           />
         )}
 
