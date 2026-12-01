@@ -1,5 +1,6 @@
+import { useEffect, useState } from 'react';
 import { MessageCircle } from 'lucide-react';
-import { motion } from 'motion/react';
+import { AnimatePresence, motion } from 'motion/react';
 import { buildWhatsAppUrl } from '../utils/whatsapp.ts';
 
 interface WhatsAppHelpWidgetProps {
@@ -7,6 +8,35 @@ interface WhatsAppHelpWidgetProps {
 }
 
 export function WhatsAppHelpWidget({ whatsappNumber }: WhatsAppHelpWidgetProps) {
+  const [showBubble, setShowBubble] = useState(true);
+
+  useEffect(() => {
+    let hideTimer: number | undefined;
+
+    const triggerBubble = () => {
+      setShowBubble(true);
+      if (hideTimer !== undefined) {
+        window.clearTimeout(hideTimer);
+      }
+      hideTimer = window.setTimeout(() => {
+        setShowBubble(false);
+      }, 3000);
+    };
+
+    // Show immediately for 3 seconds on initial render
+    triggerBubble();
+
+    // Repeat every 30 seconds and auto-close after 3 seconds
+    const repeatInterval = window.setInterval(triggerBubble, 30000);
+
+    return () => {
+      window.clearInterval(repeatInterval);
+      if (hideTimer !== undefined) {
+        window.clearTimeout(hideTimer);
+      }
+    };
+  }, []);
+
   const helpUrl = buildWhatsAppUrl(
     whatsappNumber,
     'Hello Aurangabad Service! May I get help with booking a home service?',
@@ -92,21 +122,31 @@ export function WhatsAppHelpWidget({ whatsappNumber }: WhatsAppHelpWidgetProps) 
           </svg>
         </div>
 
-        {/* Floating "May I help you?" Pop-up Speech Bubble */}
-        <div className="relative bg-white border border-zinc-200 group-hover:border-[#25D366] rounded-2xl shadow-lg group-hover:shadow-xl px-2.5 py-1.5 sm:px-3.5 sm:py-2 transition-all">
-          <p className="font-display text-xs sm:text-sm font-bold text-zinc-900 leading-tight whitespace-nowrap">
-            May I help you?
-          </p>
-          <p className="text-[10px] sm:text-[11px] font-semibold text-[#128C7E] flex items-center gap-1 mt-0.5 whitespace-nowrap">
-            <MessageCircle className="w-3 h-3 fill-[#25D366] text-[#25D366]" />
-            <span>Chat on WhatsApp</span>
-          </p>
-          {/* Left-pointing speech bubble pointer */}
-          <span
-            aria-hidden="true"
-            className="absolute -left-1.5 top-1/2 -translate-y-1/2 w-3 h-3 bg-white border-l border-b border-zinc-200 group-hover:border-[#25D366] rotate-45"
-          />
-        </div>
+        {/* Floating "May I help you?" Pop-up Speech Bubble (shows 3s, repeats every 30s) */}
+        <AnimatePresence>
+          {showBubble && (
+            <motion.div
+              initial={{ opacity: 0, x: -8, scale: 0.92 }}
+              animate={{ opacity: 1, x: 0, scale: 1 }}
+              exit={{ opacity: 0, x: -8, scale: 0.92 }}
+              transition={{ duration: 0.22, ease: 'easeOut' }}
+              className="relative bg-white border border-zinc-200 group-hover:border-[#25D366] rounded-2xl shadow-lg group-hover:shadow-xl px-2.5 py-1.5 sm:px-3.5 sm:py-2 transition-colors"
+            >
+              <p className="font-display text-xs sm:text-sm font-bold text-zinc-900 leading-tight whitespace-nowrap">
+                May I help you?
+              </p>
+              <p className="text-[10px] sm:text-[11px] font-semibold text-[#128C7E] flex items-center gap-1 mt-0.5 whitespace-nowrap">
+                <MessageCircle className="w-3 h-3 fill-[#25D366] text-[#25D366]" />
+                <span>Chat on WhatsApp</span>
+              </p>
+              {/* Left-pointing speech bubble pointer */}
+              <span
+                aria-hidden="true"
+                className="absolute -left-1.5 top-1/2 -translate-y-1/2 w-3 h-3 bg-white border-l border-b border-zinc-200 group-hover:border-[#25D366] rotate-45"
+              />
+            </motion.div>
+          )}
+        </AnimatePresence>
       </a>
     </motion.div>
   );
