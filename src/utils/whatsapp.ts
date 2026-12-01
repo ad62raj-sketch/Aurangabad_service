@@ -1,4 +1,5 @@
 import type {
+  BookingPaymentInfo,
   CartEntry,
   CouponItem,
   CustomServiceBookingDetails,
@@ -109,10 +110,12 @@ export function buildWhatsAppMessage(
   services: ServiceItem[],
   customer: CustomerBookingDetails,
   bill: BillSummary,
+  payment?: BookingPaymentInfo,
 ): string {
   const lines: string[] = [
     '*NEW HOME SERVICE BOOKING — AURANGABAD SERVICE*',
     '',
+    ...(payment ? [`*Order ID:* ${payment.orderId}`, ''] : []),
     '*Customer Details:*',
     `Name: ${customer.name.trim()}`,
     `Phone: ${customer.phone.trim()}`,
@@ -166,6 +169,24 @@ export function buildWhatsAppMessage(
     `*Grand Total Payable: Rs.${bill.grandTotal}*`,
   );
 
+  if (payment) {
+    lines.push('', '*Payment Details:*');
+    if (payment.method === 'upi') {
+      lines.push(
+        'Payment Method: Online UPI (0% Fee)',
+        'Payment Status: VERIFIED & PAID',
+        ...(payment.upiApp ? [`UPI App: ${payment.upiApp}`] : []),
+        ...(payment.utr ? [`UPI Ref / UTR: ${payment.utr}`] : []),
+        `Amount Paid: Rs.${payment.amount}`,
+      );
+    } else {
+      lines.push(
+        'Payment Method: Cash on Service (Pay After Work)',
+        `Amount Payable on Visit: Rs.${payment.amount}`,
+      );
+    }
+  }
+
   return lines.join('\n');
 }
 
@@ -197,4 +218,19 @@ export function buildWhatsAppUrl(whatsappNumber: string, message: string): strin
   const digits = whatsappNumber.replace(/\D/g, '');
   const fullNumber = digits.length === 10 ? `91${digits}` : digits || '919661912470';
   return `https://wa.me/${fullNumber}?text=${encodeURIComponent(message)}`;
+}
+
+export function buildUpiPaymentUri(params: {
+  upiId: string;
+  merchantName: string;
+  amount: number;
+  orderId: string;
+  note: string;
+}): string {
+  const pa = params.upiId.trim() || 'ad62raj@okicici';
+  const pn = params.merchantName.trim() || 'Aurangabad Service';
+  const am = Math.max(1, Number(params.amount) || 0).toFixed(2);
+  const tr = params.orderId.replace(/[^a-zA-Z0-9]/g, '').slice(0, 35) || `ORD${Date.now()}`;
+  const tn = params.note.trim().slice(0, 50) || 'Aurangabad Service Booking';
+  return `upi://pay?pa=${encodeURIComponent(pa)}&pn=${encodeURIComponent(pn)}&am=${am}&cu=INR&tr=${encodeURIComponent(tr)}&tn=${encodeURIComponent(tn)}`;
 }

@@ -5,6 +5,9 @@ export const DEFAULT_STORE_DATA: StoreData = {
     whatsappNumber: '9661912470',
     defaultVisitingCharge: 99,
     singleVisitFeePerOrder: true,
+    upiId: 'ad62raj@okicici',
+    upiAccountNumber: '9661912470',
+    upiQrImage: '/assets/aistudio/Screenshot_2026_1202_022246_22248bbc.png',
   },
   coupons: [
     {

@@ -127,7 +127,7 @@
     },
     "StoreSettings": {
       "title": "StoreSettings",
-      "description": "Global storefront configuration for WhatsApp receiver number and visiting fee rules.",
+      "description": "Global storefront configuration for WhatsApp receiver number, visiting fee rules, and direct zero-commission UPI details.",
       "type": "object",
       "properties": {
         "whatsappNumber": {
@@ -141,6 +141,18 @@
         },
         "singleVisitFeePerOrder": {
           "type": "boolean"
+        },
+        "upiId": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "upiAccountNumber": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "upiQrImage": {
+          "type": "string",
+          "maxLength": 300000
         },
         "updatedAt": {
           "type": "string",
@@ -193,6 +205,37 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "UpiClaim": {
+      "title": "UpiClaim",
+      "description": "Immutable 12-digit UPI UTR verification record preventing duplicate UTR reuse (contains zero customer PII).",
+      "type": "object",
+      "properties": {
+        "utr": {
+          "type": "string",
+          "minLength": 12,
+          "maxLength": 12,
+          "pattern": "^[0-9]{12}$"
+        },
+        "orderId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "amount": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "utr",
+        "orderId",
+        "amount",
+        "createdAt"
+      ]
     }
   },
   "firestore": {
@@ -210,7 +253,11 @@
     },
     "/settings/{settingId}": {
       "schema": { "$ref": "#/entities/StoreSettings" },
-      "description": "Storefront WhatsApp and visiting charge settings document (/settings/store)."
+      "description": "Storefront WhatsApp, visiting charge, and UPI settings document (/settings/store)."
+    },
+    "/upi_claims/{utr}": {
+      "schema": { "$ref": "#/entities/UpiClaim" },
+      "description": "Write-once 12-digit UPI UTR deduplication records with list disabled and zero PII."
     }
   }
 }

@@ -18,11 +18,13 @@ import { ConfettiCelebration } from './components/ConfettiCelebration.tsx';
 import { CustomServiceModal } from './components/CustomServiceModal.tsx';
 import { Header } from './components/Header.tsx';
 import { InstagramFollowModal } from './components/InstagramFollowModal.tsx';
+import { PaymentSuccessOverlay } from './components/PaymentSuccessOverlay.tsx';
 import { PosterCarousel } from './components/PosterCarousel.tsx';
 import { RateCardAddonsModal } from './components/RateCardAddonsModal.tsx';
 import { ResilientImage } from './components/ResilientImage.tsx';
 import { ServiceCard } from './components/ServiceCard.tsx';
 import { ServiceDetailModal } from './components/ServiceDetailModal.tsx';
+import { WhatsAppHelpWidget } from './components/WhatsAppHelpWidget.tsx';
 import { DEFAULT_STORE_DATA } from './data/defaultData.ts';
 import { seedInitialStoreToDb, subscribeToStoreData } from './services/firestoreStore.ts';
 import type {
@@ -94,6 +96,16 @@ export default function App() {
   const [expandedCategories, setExpandedCategories] = useState<Record<string, boolean>>({});
   const [igReady, setIgReady] = useState<boolean>(false);
   const [igModalOpen, setIgModalOpen] = useState<boolean>(false);
+  const [paymentSuccess, setPaymentSuccess] = useState<{
+    visible: boolean;
+    amount: number;
+    utr?: string;
+    orderId?: string;
+  }>({
+    visible: false,
+    amount: 0,
+  });
+  const paymentDoneCallbackRef = useRef<(() => void) | null>(null);
 
   // Admin password lock state
   const [lockModalOpen, setLockModalOpen] = useState<boolean>(false);
@@ -178,7 +190,14 @@ export default function App() {
       services: dbServices ?? DEFAULT_STORE_DATA.services,
       posters: dbPosters ?? [],
       coupons: dbCoupons ?? DEFAULT_STORE_DATA.coupons,
-      settings: dbSettings ?? DEFAULT_STORE_DATA.settings,
+      settings: {
+        ...DEFAULT_STORE_DATA.settings,
+        ...(dbSettings ?? {}),
+        upiId: dbSettings?.upiId || DEFAULT_STORE_DATA.settings.upiId,
+        upiAccountNumber:
+          dbSettings?.upiAccountNumber || DEFAULT_STORE_DATA.settings.upiAccountNumber,
+        upiQrImage: dbSettings?.upiQrImage || DEFAULT_STORE_DATA.settings.upiQrImage,
+      },
     };
   }, [dbInitialized, dbServices, dbPosters, dbCoupons, dbSettings]);
 
@@ -279,7 +298,8 @@ export default function App() {
       Boolean(detailService) ||
       Boolean(addonsService) ||
       customServiceModalOpen ||
-      couponCelebration.visible;
+      couponCelebration.visible ||
+      paymentSuccess.visible;
 
     if (!anyBlockingModalOpen) {
       setIgModalOpen(true);
@@ -299,6 +319,7 @@ export default function App() {
     addonsService,
     customServiceModalOpen,
     couponCelebration.visible,
+    paymentSuccess.visible,
   ]);
 
   const getCartQty = (serviceId: string): number =>
@@ -894,6 +915,21 @@ export default function App() {
         <span>{passwordUnlocked ? 'Admin Panel' : 'Admin'}</span>
       </button>
 
+      {/* Floating "May I help you?" WhatsApp Help Widget */}
+      {!cartOpen &&
+        !adminPanelOpen &&
+        !lockModalOpen &&
+        !detailService &&
+        !addonsService &&
+        !customServiceModalOpen &&
+        !igModalOpen &&
+        !paymentSuccess.visible && (
+          <WhatsAppHelpWidget
+            whatsappNumber={storeData.settings.whatsappNumber}
+            shiftUp={cartPopupVisible && totalCartItems > 0}
+          />
+        )}
+
       {/* Bottom-Right Corner Floating "Book Your Own Service" Pop-up */}
       {!cartOpen &&
         !adminPanelOpen &&
@@ -901,7 +937,8 @@ export default function App() {
         !detailService &&
         !addonsService &&
         !customServiceModalOpen &&
-        !igModalOpen && (
+        !igModalOpen &&
+        !paymentSuccess.visible && (
           <button
             type="button"
             onClick={() => setCustomServiceModalOpen(true)}
@@ -1026,6 +1063,29 @@ export default function App() {
             discountAmount,
           })
         }
+        onPaymentVerified={({ amount, utr, orderId, onOverlayDone }) => {
+          paymentDoneCallbackRef.current = onOverlayDone;
+          setPaymentSuccess({
+            visible: true,
+            amount,
+            utr,
+            orderId,
+          });
+        }}
+      />
+
+      {/* Full-Screen Green Payment Successful Overlay (Auto-dismisses in 3s) */}
+      <PaymentSuccessOverlay
+        visible={paymentSuccess.visible}
+        amount={paymentSuccess.amount}
+        utr={paymentSuccess.utr}
+        orderId={paymentSuccess.orderId}
+        onComplete={() => {
+          setPaymentSuccess((prev) => ({ ...prev, visible: false }));
+          const cb = paymentDoneCallbackRef.current;
+          paymentDoneCallbackRef.current = null;
+          if (cb) cb();
+        }}
       />
 
       {/* Coupon Applied Celebration Popup + Dual-Side Confetti */}

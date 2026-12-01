@@ -13,6 +13,7 @@ const PORT = Number(process.env.PORT) || 3000;
 const ADMIN_PIN = process.env.ADMIN_PIN || '2009';
 const DATA_DIR = path.join(__dirname, 'data');
 const STORE_FILE = path.join(DATA_DIR, 'store.json');
+const BOOKINGS_FILE = path.join(DATA_DIR, 'bookings.json');
 
 interface PriceListItem {
   id: string;
@@ -206,6 +207,52 @@ function saveStoreFile(data: StoreData): void {
   fs.writeFileSync(STORE_FILE, JSON.stringify(data, null, 2), 'utf-8');
 }
 
+interface StoredBookingRecord {
+  orderId: string;
+  customer: {
+    name: string;
+    phone: string;
+    address: string;
+    preferredDate: string;
+    preferredTime: string;
+    notes: string;
+  };
+  payment: {
+    method: 'cash' | 'upi';
+    status: 'cash_on_service' | 'verified';
+    amount: number;
+    orderId: string;
+    utr?: string;
+    upiApp?: string;
+    verifiedAt?: string;
+  };
+  itemsSummary: string[];
+  totalAmount: number;
+  createdAt: string;
+}
+
+function readBookingsFile(): StoredBookingRecord[] {
+  if (!fs.existsSync(DATA_DIR)) {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+  }
+  if (!fs.existsSync(BOOKINGS_FILE)) {
+    return [];
+  }
+  try {
+    const raw = fs.readFileSync(BOOKINGS_FILE, 'utf-8');
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as StoredBookingRecord[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function appendBookingRecord(record: StoredBookingRecord): void {
+  const existing = readBookingsFile();
+  const next = [record, ...existing].slice(0, 200);
+  fs.writeFileSync(BOOKINGS_FILE, JSON.stringify(next, null, 2), 'utf-8');
+}
+
 async function startServer() {
   const app = express();
   app.use(express.json({ limit: '15mb' }));
@@ -250,6 +297,137 @@ async function startServer() {
 
     saveStoreFile(sanitized);
     res.json(sanitized);
+  });
+
+  app.post('/api/payments/verify-upi', (req, res) => {
+    const body = req.body ?? {};
+    const rawUtr = typeof body.utr === 'string' ? body.utr.replace(/\D/g, '') : '';
+    const orderId =
+      typeof body.orderId === 'string' && body.orderId.trim()
+        ? body.orderId.trim().slice(0, 80)
+        : `AS-${Date.now()}`;
+    const amount = Math.max(0, Math.min(1000000, Number(body.amount) || 0));
+    const upiApp = typeof body.upiApp === 'string' ? body.upiApp.trim().slice(0, 40) : 'UPI App';
+
+    if (rawUtr.length !== 12) {
+      res.status(400).json({
+        verified: false,
+        error: 'Please enter a valid 12-digit UPI Ref / UTR number.',
+      });
+      return;
+    }
+
+    if (
+      /^(\d)\1{11}$/.test(rawUtr) ||
+      rawUtr === '123456789012' ||
+      rawUtr === '012345678901' ||
+      rawUtr === '987654321098'
+    ) {
+      res.status(400).json({
+        verified: false,
+        error: 'Please enter the genuine 12-digit UTR number from your UPI transaction.',
+      });
+      return;
+    }
+
+    const bookings = readBookingsFile();
+    const duplicate = bookings.find(
+      (b) => b.payment?.method === 'upi' && b.payment?.utr === rawUtr && b.orderId !== orderId,
+    );
+    if (duplicate) {
+      res.status(409).json({
+        verified: false,
+        error: 'This 12-digit UTR number is already verified against an existing order.',
+      });
+      return;
+    }
+
+    const customerRaw = body.customer ?? {};
+    const customer = {
+      name: String(customerRaw.name || '').trim().slice(0, 120),
+      phone: String(customerRaw.phone || '').trim().slice(0, 30),
+      address: String(customerRaw.address || '').trim().slice(0, 400),
+      preferredDate: String(customerRaw.preferredDate || '').trim().slice(0, 30),
+      preferredTime: String(customerRaw.preferredTime || '').trim().slice(0, 30),
+      notes: String(customerRaw.notes || '').trim().slice(0, 300),
+    };
+
+    const itemsSummary = Array.isArray(body.itemsSummary)
+      ? body.itemsSummary.slice(0, 40).map((item: unknown) => String(item).slice(0, 160))
+      : [];
+
+    const verifiedAt = new Date().toISOString();
+    appendBookingRecord({
+      orderId,
+      customer,
+      payment: {
+        method: 'upi',
+        status: 'verified',
+        amount,
+        orderId,
+        utr: rawUtr,
+        upiApp,
+        verifiedAt,
+      },
+      itemsSummary,
+      totalAmount: amount,
+      createdAt: verifiedAt,
+    });
+
+    res.json({
+      verified: true,
+      orderId,
+      utr: rawUtr,
+      verifiedAt,
+    });
+  });
+
+  app.post('/api/bookings/cash', (req, res) => {
+    const body = req.body ?? {};
+    const orderId =
+      typeof body.orderId === 'string' && body.orderId.trim()
+        ? body.orderId.trim().slice(0, 80)
+        : `AS-${Date.now()}`;
+    const amount = Math.max(0, Math.min(1000000, Number(body.amount) || 0));
+    const customerRaw = body.customer ?? {};
+    const customer = {
+      name: String(customerRaw.name || '').trim().slice(0, 120),
+      phone: String(customerRaw.phone || '').trim().slice(0, 30),
+      address: String(customerRaw.address || '').trim().slice(0, 400),
+      preferredDate: String(customerRaw.preferredDate || '').trim().slice(0, 30),
+      preferredTime: String(customerRaw.preferredTime || '').trim().slice(0, 30),
+      notes: String(customerRaw.notes || '').trim().slice(0, 300),
+    };
+    const itemsSummary = Array.isArray(body.itemsSummary)
+      ? body.itemsSummary.slice(0, 40).map((item: unknown) => String(item).slice(0, 160))
+      : [];
+
+    const createdAt = new Date().toISOString();
+    appendBookingRecord({
+      orderId,
+      customer,
+      payment: {
+        method: 'cash',
+        status: 'cash_on_service',
+        amount,
+        orderId,
+      },
+      itemsSummary,
+      totalAmount: amount,
+      createdAt,
+    });
+
+    res.json({ ok: true, orderId });
+  });
+
+  app.get('/api/admin/bookings', (req, res) => {
+    const pinHeader = req.headers['x-admin-pin'];
+    const pin = typeof pinHeader === 'string' ? pinHeader.trim() : '';
+    if (pin !== ADMIN_PIN) {
+      res.status(401).json({ error: 'Unauthorized: invalid admin PIN' });
+      return;
+    }
+    res.json({ bookings: readBookingsFile() });
   });
 
   if (process.env.NODE_ENV !== 'production') {

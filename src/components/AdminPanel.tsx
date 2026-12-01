@@ -22,7 +22,14 @@ import {
   upsertPosterInDb,
   upsertServiceInDb,
 } from '../services/firestoreStore.ts';
-import type { CouponItem, PosterItem, PriceListItem, ServiceItem, StoreData } from '../types.ts';
+import type {
+  BookingOrderRecord,
+  CouponItem,
+  PosterItem,
+  PriceListItem,
+  ServiceItem,
+  StoreData,
+} from '../types.ts';
 import { resizeImageFileToDataUrl } from '../utils/imageUpload.ts';
 import { ResilientImage } from './ResilientImage.tsx';
 
@@ -34,7 +41,7 @@ interface AdminPanelProps {
   onLock: () => void;
 }
 
-type AdminTab = 'services' | 'posters' | 'coupons' | 'settings';
+type AdminTab = 'services' | 'posters' | 'coupons' | 'orders' | 'settings';
 
 const DEFAULT_CATEGORIES = ['Plumbing', 'Electric', 'Cleaning'];
 
@@ -92,12 +99,38 @@ export function AdminPanel({
   const [isNewCoupon, setIsNewCoupon] = useState(false);
 
   const [settingsDraft, setSettingsDraft] = useState(storeData.settings);
+  const [bookings, setBookings] = useState<BookingOrderRecord[]>([]);
+  const [loadingBookings, setLoadingBookings] = useState(false);
   const [statusMessage, setStatusMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     setSettingsDraft(storeData.settings);
   }, [storeData.settings]);
+
+  useEffect(() => {
+    if (!open || activeTab !== 'orders') return;
+    let cancelled = false;
+    setLoadingBookings(true);
+    fetch('/api/admin/bookings', {
+      headers: { 'x-admin-pin': '2009' },
+    })
+      .then((res) => (res.ok ? res.json() : { bookings: [] }))
+      .then((data: { bookings?: BookingOrderRecord[] }) => {
+        if (!cancelled && Array.isArray(data.bookings)) {
+          setBookings(data.bookings);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setBookings([]);
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingBookings(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, activeTab]);
 
   if (!open) return null;
 
@@ -297,6 +330,17 @@ export function AdminPanel({
   };
 
   // --- Settings Save ---
+  const handleUpiQrUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const dataUrl = await resizeImageFileToDataUrl(file);
+      setSettingsDraft((prev) => ({ ...prev, upiQrImage: dataUrl }));
+    } catch (err) {
+      notify('error', err instanceof Error ? err.message : 'QR image upload failed.');
+    }
+  };
+
   const handleSaveSettings = async (e: React.FormEvent) => {
     e.preventDefault();
     await ensureInitializedThenRun(
@@ -360,7 +404,8 @@ export function AdminPanel({
                 { id: 'services', label: `Services (${storeData.services.length})` },
                 { id: 'posters', label: `Banner Posters (${storeData.posters.length})` },
                 { id: 'coupons', label: `Coupons (${storeData.coupons.length})` },
-                { id: 'settings', label: 'Store Settings' },
+                { id: 'orders', label: 'Payments & Orders' },
+                { id: 'settings', label: 'Store & UPI Settings' },
               ] as const
             ).map((tab) => (
               <button
@@ -1088,15 +1133,96 @@ export function AdminPanel({
             </form>
           )}
 
+          {/* ORDERS & VERIFIED UPI PAYMENTS TAB */}
+          {activeTab === 'orders' && (
+            <div className="space-y-4">
+              <div>
+                <h3 className="font-display text-sm font-bold text-zinc-900">
+                  Recent Bookings &amp; UPI Payment Verifications
+                </h3>
+                <p className="text-xs text-zinc-500 mt-0.5">
+                  Verify customer Cash &amp; zero-commission UPI UTR transactions here.
+                </p>
+              </div>
+
+              {loadingBookings ? (
+                <div className="border border-zinc-200 rounded-xl p-8 text-center text-sm text-zinc-500">
+                  Loading orders...
+                </div>
+              ) : bookings.length === 0 ? (
+                <div className="border border-zinc-200 rounded-xl p-8 text-center text-sm text-zinc-500">
+                  No verified online or cash bookings recorded yet on this server.
+                </div>
+              ) : (
+                <div className="divide-y divide-zinc-200 border border-zinc-200 rounded-xl overflow-hidden">
+                  {bookings.map((order) => (
+                    <div
+                      key={order.orderId}
+                      className="p-4 bg-white flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                    >
+                      <div className="space-y-1 min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-mono text-xs font-bold text-zinc-900">
+                            {order.orderId}
+                          </span>
+                          <span
+                            className={`px-2 py-0.5 text-[10px] font-bold uppercase rounded-md ${
+                              order.payment.method === 'upi'
+                                ? 'bg-emerald-100 text-[#0F766E]'
+                                : 'bg-zinc-100 text-zinc-700'
+                            }`}
+                          >
+                            {order.payment.method === 'upi'
+                              ? `UPI Verified (${order.payment.upiApp || 'UPI'})`
+                              : 'Cash on Service'}
+                          </span>
+                          {order.payment.utr && (
+                            <span className="font-mono text-[11px] bg-zinc-50 border border-zinc-200 px-2 py-0.5 rounded text-zinc-700">
+                              UTR: {order.payment.utr}
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-sm font-semibold text-zinc-900">
+                          {order.customer.name} ·{' '}
+                          <span className="font-mono text-xs text-zinc-600">
+                            {order.customer.phone}
+                          </span>
+                        </p>
+                        <p className="text-xs text-zinc-500 truncate">
+                          {order.customer.address} · {order.customer.preferredDate}{' '}
+                          {order.customer.preferredTime}
+                        </p>
+                        {order.itemsSummary.length > 0 && (
+                          <p className="text-xs text-zinc-600 truncate">
+                            {order.itemsSummary.join(', ')}
+                          </p>
+                        )}
+                      </div>
+
+                      <div className="sm:text-right shrink-0">
+                        <p className="font-mono text-base font-bold text-zinc-900 tabular-nums">
+                          ₹{order.totalAmount}
+                        </p>
+                        <p className="text-[11px] text-zinc-400">
+                          {new Date(order.createdAt).toLocaleString('en-IN')}
+                        </p>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
           {/* SETTINGS TAB */}
           {activeTab === 'settings' && (
             <form onSubmit={handleSaveSettings} className="max-w-lg space-y-5">
               <div>
                 <h3 className="font-display text-sm font-bold text-zinc-900">
-                  Booking &amp; Visiting Charge Settings
+                  Booking, Visiting Charge &amp; Zero-Commission UPI Settings
                 </h3>
                 <p className="text-xs text-zinc-500 mt-0.5">
-                  Configure where customer WhatsApp bookings are sent and default visit fees.
+                  Configure your WhatsApp desk, visiting fees, and direct UPI scanner/ID.
                 </p>
               </div>
 
@@ -1147,6 +1273,72 @@ export function AdminPanel({
                   Charge single visiting fee per booking order (recommended when customers book multiple tasks together)
                 </span>
               </label>
+
+              <div className="pt-4 border-t border-zinc-200 space-y-4">
+                <h4 className="font-display text-sm font-bold text-zinc-900">
+                  Direct UPI Payment Details (0% Commission)
+                </h4>
+
+                <div>
+                  <label className="block text-xs font-medium text-zinc-700 mb-1">
+                    UPI ID
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={100}
+                    value={settingsDraft.upiId || ''}
+                    onChange={(e) =>
+                      setSettingsDraft({ ...settingsDraft, upiId: e.target.value })
+                    }
+                    placeholder="ad62raj@okicici"
+                    className="w-full px-3.5 py-2.5 text-sm font-mono border border-zinc-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F766E]"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-zinc-700 mb-1">
+                    UPI Account / Phone Number
+                  </label>
+                  <input
+                    type="tel"
+                    maxLength={20}
+                    value={settingsDraft.upiAccountNumber || ''}
+                    onChange={(e) =>
+                      setSettingsDraft({ ...settingsDraft, upiAccountNumber: e.target.value })
+                    }
+                    placeholder="9661912470"
+                    className="w-full px-3.5 py-2.5 text-sm font-mono border border-zinc-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F766E]"
+                  />
+                </div>
+
+                <div className="space-y-2">
+                  <label className="block text-xs font-medium text-zinc-700">
+                    UPI QR Scanner Image
+                  </label>
+                  <div className="flex items-center gap-4">
+                    <div className="w-24 h-24 rounded-xl overflow-hidden bg-zinc-900 border border-zinc-200 p-1 shrink-0">
+                      <img
+                        src={
+                          settingsDraft.upiQrImage ||
+                          '/assets/aistudio/Screenshot_2026_1202_022246_22248bbc.png'
+                        }
+                        alt="UPI QR Preview"
+                        className="w-full h-full object-contain rounded-lg bg-white"
+                      />
+                    </div>
+                    <label className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold text-zinc-800 bg-zinc-100 hover:bg-zinc-200 rounded-lg cursor-pointer">
+                      <ImagePlus className="w-4 h-4" />
+                      <span>Upload New QR Scanner</span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        onChange={handleUpiQrUpload}
+                        className="hidden"
+                      />
+                    </label>
+                  </div>
+                </div>
+              </div>
 
               <button
                 type="submit"

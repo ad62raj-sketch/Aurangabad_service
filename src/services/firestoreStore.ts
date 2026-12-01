@@ -67,10 +67,20 @@ function buildPosterPayload(poster: PosterItem) {
 function buildSettingsPayload(settings: StoreSettings) {
   const digits = String(settings.whatsappNumber || '9661912470').replace(/\D/g, '').slice(-15);
   const whatsappNumber = digits.length >= 10 ? digits : '9661912470';
+  const upiId = String(settings.upiId || 'ad62raj@okicici').trim().slice(0, 100) || 'ad62raj@okicici';
+  const upiAccountNumber =
+    String(settings.upiAccountNumber || '9661912470').replace(/\D/g, '').slice(0, 20) || '9661912470';
+  const upiQrImage = String(
+    settings.upiQrImage || '/assets/aistudio/Screenshot_2026_1202_022246_22248bbc.png',
+  ).slice(0, 300000);
+
   return {
     whatsappNumber,
     defaultVisitingCharge: Math.min(100000, Math.max(0, Number(settings.defaultVisitingCharge) || 0)),
     singleVisitFeePerOrder: Boolean(settings.singleVisitFeePerOrder),
+    upiId,
+    upiAccountNumber,
+    upiQrImage,
   };
 }
 
@@ -369,5 +379,76 @@ export async function seedInitialStoreToDb(data: StoreData): Promise<void> {
     }
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export function validateUtrFormat(rawUtr: string): { valid: boolean; cleaned: string; reason?: string } {
+  const cleaned = rawUtr.replace(/\D/g, '');
+  if (cleaned.length !== 12) {
+    return {
+      valid: false,
+      cleaned,
+      reason: 'Please enter the exact 12-digit UPI Ref / UTR number from your payment receipt.',
+    };
+  }
+  if (/^(\d)\1{11}$/.test(cleaned)) {
+    return {
+      valid: false,
+      cleaned,
+      reason: 'That does not look like a valid bank UTR reference number.',
+    };
+  }
+  if (cleaned === '123456789012' || cleaned === '012345678901' || cleaned === '987654321098') {
+    return {
+      valid: false,
+      cleaned,
+      reason: 'Please enter the actual 12-digit UTR number from your UPI transaction.',
+    };
+  }
+  return { valid: true, cleaned };
+}
+
+export async function verifyAndClaimUpiInDb(params: {
+  utr: string;
+  orderId: string;
+  amount: number;
+}): Promise<{ ok: boolean; error?: string }> {
+  const check = validateUtrFormat(params.utr);
+  if (!check.valid) {
+    return { ok: false, error: check.reason || 'Invalid 12-digit UTR number.' };
+  }
+
+  const utr = check.cleaned;
+  const claimRef = doc(db, 'upi_claims', utr);
+
+  try {
+    const existingSnap = await getDoc(claimRef);
+    if (existingSnap.exists()) {
+      return {
+        ok: false,
+        error: 'This 12-digit UPI Ref / UTR number has already been used for another order.',
+      };
+    }
+
+    await setDoc(claimRef, {
+      utr,
+      orderId: params.orderId.slice(0, 80),
+      amount: Math.min(1000000, Math.max(0, Number(params.amount) || 0)),
+      createdAt: serverTimestamp(),
+    });
+
+    return { ok: true };
+  } catch (error) {
+    const msg = error instanceof Error ? error.message : String(error);
+    if (msg.includes('PERMISSION_DENIED') || msg.includes('Missing or insufficient permissions')) {
+      return {
+        ok: false,
+        error: 'This UTR number is already registered or could not be verified.',
+      };
+    }
+    return {
+      ok: false,
+      error: 'Unable to verify payment right now. Please check your connection and try again.',
+    };
   }
 }

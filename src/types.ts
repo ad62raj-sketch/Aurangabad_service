@@ -34,10 +34,15 @@ export interface CouponItem {
   active: boolean;
 }
 
+export type PaymentMethod = 'cash' | 'upi';
+
 export interface StoreSettings {
   whatsappNumber: string;
   defaultVisitingCharge: number;
   singleVisitFeePerOrder: boolean;
+  upiId?: string;
+  upiAccountNumber?: string;
+  upiQrImage?: string;
 }
 
 export interface StoreData {
@@ -61,6 +66,25 @@ export interface CustomerBookingDetails {
   preferredDate: string;
   preferredTime: string;
   notes: string;
+}
+
+export interface BookingPaymentInfo {
+  method: PaymentMethod;
+  status: 'cash_on_service' | 'verified';
+  amount: number;
+  orderId: string;
+  utr?: string;
+  upiApp?: string;
+  verifiedAt?: string;
+}
+
+export interface BookingOrderRecord {
+  orderId: string;
+  customer: CustomerBookingDetails;
+  payment: BookingPaymentInfo;
+  itemsSummary: string[];
+  totalAmount: number;
+  createdAt: string;
 }
 
 export interface CustomServiceBookingDetails {

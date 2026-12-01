@@ -96,7 +96,8 @@ service cloud.firestore {
           'whatsappNumber', 'defaultVisitingCharge', 'singleVisitFeePerOrder', 'updatedAt'
         ]) &&
         data.keys().hasOnly([
-          'whatsappNumber', 'defaultVisitingCharge', 'singleVisitFeePerOrder', 'updatedAt'
+          'whatsappNumber', 'defaultVisitingCharge', 'singleVisitFeePerOrder',
+          'upiId', 'upiAccountNumber', 'upiQrImage', 'updatedAt'
         ]) &&
         data.whatsappNumber is string &&
         data.whatsappNumber.size() >= 10 &&
@@ -106,7 +107,26 @@ service cloud.firestore {
         data.defaultVisitingCharge >= 0 &&
         data.defaultVisitingCharge <= 100000 &&
         data.singleVisitFeePerOrder is bool &&
+        (!('upiId' in data) || (data.upiId is string && data.upiId.size() <= 100)) &&
+        (!('upiAccountNumber' in data) || (data.upiAccountNumber is string && data.upiAccountNumber.size() <= 20)) &&
+        (!('upiQrImage' in data) || (data.upiQrImage is string && data.upiQrImage.size() <= 300000)) &&
         data.updatedAt is timestamp;
+    }
+
+    function isValidUpiClaim(data, utr) {
+      return data.keys().hasAll(['utr', 'orderId', 'amount', 'createdAt']) &&
+        data.keys().hasOnly(['utr', 'orderId', 'amount', 'createdAt']) &&
+        data.utr == utr &&
+        data.utr is string &&
+        data.utr.size() == 12 &&
+        data.utr.matches('^[0-9]{12}$') &&
+        data.orderId is string &&
+        data.orderId.size() >= 1 &&
+        data.orderId.size() <= 80 &&
+        data.amount is number &&
+        data.amount >= 0 &&
+        data.amount <= 1000000 &&
+        data.createdAt is timestamp;
     }
 
     // Storefront services catalog (schema & timestamp enforced)
@@ -180,9 +200,22 @@ service cloud.firestore {
         isValidStoreSettings(incoming()) &&
         incoming().updatedAt == request.time &&
         incoming().diff(existing()).affectedKeys().hasOnly([
-          'whatsappNumber', 'defaultVisitingCharge', 'singleVisitFeePerOrder', 'updatedAt'
+          'whatsappNumber', 'defaultVisitingCharge', 'singleVisitFeePerOrder',
+          'upiId', 'upiAccountNumber', 'upiQrImage', 'updatedAt'
         ]);
       allow delete: if false;
+    }
+
+    // Write-once 12-digit UPI UTR claims (zero PII, anti-duplicate enforcement)
+    match /upi_claims/{utr} {
+      allow get: if utr is string && utr.size() == 12 && utr.matches('^[0-9]{12}$');
+      allow list: if false;
+      allow create: if utr is string &&
+        utr.size() == 12 &&
+        utr.matches('^[0-9]{12}$') &&
+        isValidUpiClaim(incoming(), utr) &&
+        incoming().createdAt == request.time;
+      allow update, delete: if false;
     }
 
     match /test/{docId} {

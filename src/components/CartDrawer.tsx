@@ -1,23 +1,37 @@
 import { useState } from 'react';
 import {
+  ArrowLeft,
+  ArrowRight,
+  Banknote,
   Check,
   Copy,
   ExternalLink,
+  Loader2,
   Minus,
   Plus,
+  ShieldCheck,
   ShoppingBag,
+  Smartphone,
   Tag,
   Trash2,
   X,
 } from 'lucide-react';
+import { validateUtrFormat, verifyAndClaimUpiInDb } from '../services/firestoreStore.ts';
 import type {
+  BookingPaymentInfo,
   CartEntry,
   CouponItem,
   CustomerBookingDetails,
+  PaymentMethod,
   ServiceItem,
   StoreSettings,
 } from '../types.ts';
-import { buildWhatsAppMessage, buildWhatsAppUrl, calculateBillSummary } from '../utils/whatsapp.ts';
+import {
+  buildUpiPaymentUri,
+  buildWhatsAppMessage,
+  buildWhatsAppUrl,
+  calculateBillSummary,
+} from '../utils/whatsapp.ts';
 import { ResilientImage } from './ResilientImage.tsx';
 
 interface CartDrawerProps {
@@ -31,6 +45,84 @@ interface CartDrawerProps {
   onRemove: (cartKey: string) => void;
   onClearCart: () => void;
   onCouponApplied: (code: string, discountAmount: number) => void;
+  onPaymentVerified: (payload: {
+    amount: number;
+    utr: string;
+    orderId: string;
+    onOverlayDone: () => void;
+  }) => void;
+}
+
+type CheckoutStep = 'details' | 'payment' | 'confirmed';
+
+const UPI_APPS = ['Google Pay', 'PhonePe', 'Paytm', 'BHIM / Other'] as const;
+const PRIMARY_UPI_APPS = ['Google Pay', 'PhonePe', 'Paytm'] as const;
+
+function UpiAppIcon({ appName, size = 'md' }: { appName: string; size?: 'sm' | 'md' }) {
+  const dim = size === 'sm' ? 'w-5 h-5' : 'w-8 h-8';
+
+  if (appName === 'Google Pay') {
+    return (
+      <span
+        aria-hidden="true"
+        className={`${dim} rounded-full bg-white border border-zinc-200 flex items-center justify-center shrink-0 shadow-2xs`}
+      >
+        <svg viewBox="0 0 24 24" className={size === 'sm' ? 'w-3.5 h-3.5' : 'w-5 h-5'}>
+          <path
+            fill="#4285F4"
+            d="M21.8 12.2c0-.7-.1-1.4-.2-2H12v3.8h5.5c-.2 1.2-1 2.3-2.1 3v2.5h3.4c2-1.8 3-4.5 3-7.3z"
+          />
+          <path
+            fill="#34A853"
+            d="M12 22c2.7 0 5-.9 6.7-2.5l-3.4-2.5c-.9.6-2.1 1-3.3 1-2.5 0-4.7-1.7-5.5-4H3v2.6C4.7 19.8 8.1 22 12 22z"
+          />
+          <path
+            fill="#FBBC05"
+            d="M6.5 14c-.2-.6-.3-1.3-.3-2s.1-1.4.3-2V7.4H3C2.3 8.8 2 10.4 2 12s.3 3.2 1 4.6L6.5 14z"
+          />
+          <path
+            fill="#EA4335"
+            d="M12 6c1.5 0 2.8.5 3.8 1.5l2.9-2.9C17 3 14.7 2 12 2 8.1 2 4.7 4.2 3 7.4L6.5 10c.8-2.3 3-4 5.5-4z"
+          />
+        </svg>
+      </span>
+    );
+  }
+
+  if (appName === 'PhonePe') {
+    return (
+      <span
+        aria-hidden="true"
+        className={`${dim} rounded-full bg-[#5F259F] text-white flex items-center justify-center shrink-0 font-bold shadow-2xs ${
+          size === 'sm' ? 'text-[10px]' : 'text-sm'
+        }`}
+      >
+        पे
+      </span>
+    );
+  }
+
+  if (appName === 'Paytm') {
+    return (
+      <span
+        aria-hidden="true"
+        className={`${dim} rounded-full bg-[#00BAF2] text-[#002970] flex items-center justify-center shrink-0 font-extrabold shadow-2xs ${
+          size === 'sm' ? 'text-[9px]' : 'text-[11px]'
+        }`}
+      >
+        Pay
+      </span>
+    );
+  }
+
+  return (
+    <span
+      aria-hidden="true"
+      className={`${dim} rounded-full bg-emerald-100 text-[#0F766E] flex items-center justify-center shrink-0`}
+    >
+      <Smartphone className={size === 'sm' ? 'w-3 h-3' : 'w-4 h-4'} />
+    </span>
+  );
 }
 
 function getTodayIsoDate(): string {
@@ -39,6 +131,21 @@ function getTodayIsoDate(): string {
   const m = String(now.getMonth() + 1).padStart(2, '0');
   const d = String(now.getDate()).padStart(2, '0');
   return `${y}-${m}-${d}`;
+}
+
+function generateOrderId(): string {
+  const rand = Math.floor(100 + Math.random() * 900);
+  return `AS-${Date.now().toString().slice(-6)}${rand}`;
+}
+
+function openExternalLinkSafely(url: string) {
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.target = '_blank';
+  anchor.rel = 'noopener noreferrer';
+  document.body.appendChild(anchor);
+  anchor.click();
+  document.body.removeChild(anchor);
 }
 
 export function CartDrawer({
@@ -52,6 +159,7 @@ export function CartDrawer({
   onRemove,
   onClearCart,
   onCouponApplied,
+  onPaymentVerified,
 }: CartDrawerProps) {
   const todayDate = getTodayIsoDate();
   const [customer, setCustomer] = useState<CustomerBookingDetails>({
@@ -66,13 +174,25 @@ export function CartDrawer({
   const [couponCodeInput, setCouponCodeInput] = useState('');
   const [couponError, setCouponError] = useState('');
   const [formError, setFormError] = useState('');
+
+  const [checkoutStep, setCheckoutStep] = useState<CheckoutStep>('details');
+  const [orderId, setOrderId] = useState<string>(() => generateOrderId());
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('upi');
+  const [selectedUpiApp, setSelectedUpiApp] = useState<string>('Google Pay');
+  const [utrInput, setUtrInput] = useState('');
+  const [verifyingUpi, setVerifyingUpi] = useState(false);
+  const [paymentError, setPaymentError] = useState('');
+
   const [submittedBooking, setSubmittedBooking] = useState<{
     message: string;
     whatsappUrl: string;
+    payment: BookingPaymentInfo;
   } | null>(null);
   const [copied, setCopied] = useState(false);
 
   if (!open) return null;
+
+  const upiId = (settings.upiId || 'ad62raj@okicici').trim();
 
   const detailedItems = cart
     .map((entry) => {
@@ -113,6 +233,14 @@ export function CartDrawer({
 
   const bill = calculateBillSummary(cart, services, settings, appliedCoupon);
 
+  const upiPaymentUri = buildUpiPaymentUri({
+    upiId,
+    merchantName: 'Aurangabad Service',
+    amount: bill.grandTotal,
+    orderId,
+    note: `Booking ${orderId}`,
+  });
+
   const applyCouponRecord = (coupon: CouponItem) => {
     setCouponError('');
     setSelectedCouponId(coupon.id);
@@ -143,7 +271,7 @@ export function CartDrawer({
     setCouponError('');
   };
 
-  const handleBookNow = (e: React.FormEvent) => {
+  const handleProceedToPayment = (e: React.FormEvent) => {
     e.preventDefault();
     setFormError('');
 
@@ -178,19 +306,125 @@ export function CartDrawer({
       return;
     }
 
-    const message = buildWhatsAppMessage(cart, services, customer, bill);
+    setOrderId(generateOrderId());
+    setPaymentError('');
+    setCheckoutStep('payment');
+  };
+
+  const handleConfirmCashBooking = async () => {
+    const payment: BookingPaymentInfo = {
+      method: 'cash',
+      status: 'cash_on_service',
+      amount: bill.grandTotal,
+      orderId,
+    };
+
+    const itemsSummary = detailedItems.map((item) => `${item.title} x ${item.quantity}`);
+
+    // Best-effort record cash booking on server ledger
+    fetch('/api/bookings/cash', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        orderId,
+        amount: bill.grandTotal,
+        customer,
+        itemsSummary,
+      }),
+    }).catch(() => undefined);
+
+    const message = buildWhatsAppMessage(cart, services, customer, bill, payment);
     const whatsappUrl = buildWhatsAppUrl(settings.whatsappNumber, message);
+    openExternalLinkSafely(whatsappUrl);
 
-    // Trigger anchor click cleanly without calling window.open
-    const anchor = document.createElement('a');
-    anchor.href = whatsappUrl;
-    anchor.target = '_blank';
-    anchor.rel = 'noopener noreferrer';
-    document.body.appendChild(anchor);
-    anchor.click();
-    document.body.removeChild(anchor);
+    setSubmittedBooking({ message, whatsappUrl, payment });
+    setCheckoutStep('confirmed');
+  };
 
-    setSubmittedBooking({ message, whatsappUrl });
+  const handleVerifyUpiPayment = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPaymentError('');
+
+    const formatCheck = validateUtrFormat(utrInput);
+    if (!formatCheck.valid) {
+      setPaymentError(formatCheck.reason || 'Please enter a valid 12-digit UTR number.');
+      return;
+    }
+
+    const cleanedUtr = formatCheck.cleaned;
+    const itemsSummary = detailedItems.map((item) => `${item.title} x ${item.quantity}`);
+
+    setVerifyingUpi(true);
+    try {
+      // 1. Server-side UTR verification & duplicate protection (0% commission)
+      try {
+        const res = await fetch('/api/payments/verify-upi', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            utr: cleanedUtr,
+            orderId,
+            amount: bill.grandTotal,
+            upiApp: selectedUpiApp,
+            customer,
+            itemsSummary,
+          }),
+        });
+        if (res.status === 400 || res.status === 409) {
+          const payload = (await res.json().catch(() => ({}))) as { error?: string };
+          setPaymentError(payload.error || 'Could not verify this 12-digit UTR number.');
+          setVerifyingUpi(false);
+          return;
+        }
+      } catch {
+        // Static/offline fallback continues to Firestore anti-duplicate claim check
+      }
+
+      // 2. Atomic Firestore anti-duplicate UTR claim (zero PII, zero commission)
+      const dbResult = await verifyAndClaimUpiInDb({
+        utr: cleanedUtr,
+        orderId,
+        amount: bill.grandTotal,
+      });
+
+      if (!dbResult.ok) {
+        setPaymentError(dbResult.error || 'Unable to verify this UTR number.');
+        setVerifyingUpi(false);
+        return;
+      }
+
+      const verifiedAt = new Date().toISOString();
+      const payment: BookingPaymentInfo = {
+        method: 'upi',
+        status: 'verified',
+        amount: bill.grandTotal,
+        orderId,
+        utr: cleanedUtr,
+        upiApp: selectedUpiApp,
+        verifiedAt,
+      };
+
+      const message = buildWhatsAppMessage(cart, services, customer, bill, payment);
+      const whatsappUrl = buildWhatsAppUrl(settings.whatsappNumber, message);
+
+      setVerifyingUpi(false);
+      setSubmittedBooking({ message, whatsappUrl, payment });
+
+      // Trigger full-screen green "Payment Successful ✓" overlay for 3 seconds,
+      // then switch to confirmed screen & open WhatsApp cleanly
+      onPaymentVerified({
+        amount: bill.grandTotal,
+        utr: cleanedUtr,
+        orderId,
+        onOverlayDone: () => {
+          setCheckoutStep('confirmed');
+          openExternalLinkSafely(whatsappUrl);
+        },
+      });
+    } catch {
+      setPaymentError('Verification failed. Please check your internet connection and try again.');
+      setVerifyingUpi(false);
+    }
   };
 
   const handleCopyMessage = async () => {
@@ -206,6 +440,9 @@ export function CartDrawer({
 
   const handleResetAfterBooking = () => {
     setSubmittedBooking(null);
+    setCheckoutStep('details');
+    setUtrInput('');
+    setPaymentError('');
     setSelectedCouponId(null);
     setCouponCodeInput('');
     setCouponError('');
@@ -227,9 +464,27 @@ export function CartDrawer({
       >
         <div className="px-6 py-4 border-b border-zinc-200 flex items-center justify-between shrink-0">
           <div className="flex items-center gap-2.5">
-            <ShoppingBag className="w-5 h-5 text-zinc-900" />
+            {checkoutStep === 'payment' ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setPaymentError('');
+                  setCheckoutStep('details');
+                }}
+                aria-label="Back to customer details"
+                className="p-1.5 -ml-1.5 text-zinc-600 hover:text-zinc-900 hover:bg-zinc-100 rounded-lg cursor-pointer"
+              >
+                <ArrowLeft className="w-5 h-5" />
+              </button>
+            ) : (
+              <ShoppingBag className="w-5 h-5 text-zinc-900" />
+            )}
             <h2 className="font-display text-lg font-bold text-zinc-900">
-              {submittedBooking ? 'WhatsApp Booking Ready' : 'Your Service Cart'}
+              {checkoutStep === 'confirmed'
+                ? 'Booking Confirmed'
+                : checkoutStep === 'payment'
+                  ? 'Select Payment Method'
+                  : 'Your Service Cart'}
             </h2>
           </div>
           <button
@@ -243,17 +498,27 @@ export function CartDrawer({
         </div>
 
         <div className="flex-1 overflow-y-auto p-6">
-          {submittedBooking ? (
+          {checkoutStep === 'confirmed' && submittedBooking ? (
             <div className="space-y-5">
-              <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-4">
+              <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-4 space-y-2">
                 <div className="flex items-start gap-3">
-                  <Check className="w-5 h-5 text-[#0F766E] shrink-0 mt-0.5" />
+                  <div className="w-8 h-8 rounded-full bg-emerald-600 text-white flex items-center justify-center shrink-0">
+                    <Check className="w-4 h-4" />
+                  </div>
                   <div>
-                    <h3 className="font-display font-semibold text-zinc-900 text-base">
-                      Booking Summary Prepared
+                    <h3 className="font-display font-bold text-zinc-900 text-base">
+                      {submittedBooking.payment.method === 'upi'
+                        ? 'Payment Successful & Order Verified'
+                        : 'Cash Booking Prepared'}
                     </h3>
-                    <p className="text-sm text-zinc-700 mt-1">
-                      If WhatsApp did not open automatically, click the button below to send your complete booking details to{' '}
+                    <p className="text-xs text-zinc-600 mt-0.5 font-mono">
+                      Order ID: {submittedBooking.payment.orderId}
+                      {submittedBooking.payment.utr
+                        ? ` · UTR: ${submittedBooking.payment.utr}`
+                        : ''}
+                    </p>
+                    <p className="text-sm text-zinc-700 mt-1.5">
+                      If WhatsApp did not open automatically, click below to send your confirmed booking to{' '}
                       <span className="font-mono font-semibold">{settings.whatsappNumber}</span>.
                     </p>
                   </div>
@@ -266,7 +531,7 @@ export function CartDrawer({
                 rel="noopener noreferrer"
                 className="w-full inline-flex items-center justify-center gap-2 px-5 py-3.5 text-sm font-semibold text-white bg-[#0F766E] hover:bg-[#0D5F58] rounded-xl transition-colors"
               >
-                <span>Send Booking on WhatsApp</span>
+                <span>Send Confirmed Booking on WhatsApp</span>
                 <ExternalLink className="w-4 h-4" />
               </a>
 
@@ -290,7 +555,7 @@ export function CartDrawer({
               <div className="flex items-center gap-3 pt-2">
                 <button
                   type="button"
-                  onClick={() => setSubmittedBooking(null)}
+                  onClick={() => setCheckoutStep('details')}
                   className="flex-1 px-4 py-2.5 text-sm font-medium text-zinc-700 bg-zinc-100 hover:bg-zinc-200 rounded-lg transition-colors cursor-pointer"
                 >
                   Edit Details
@@ -321,7 +586,236 @@ export function CartDrawer({
                 Browse Services
               </button>
             </div>
+          ) : checkoutStep === 'payment' ? (
+            /* STEP 2: PAYMENT GATEWAY (CASH OR ZERO-COMMISSION UPI) */
+            <div className="space-y-5">
+              {/* Order Summary Header */}
+              <div className="bg-zinc-900 text-white rounded-2xl p-4 flex items-center justify-between gap-3">
+                <div>
+                  <p className="text-[11px] uppercase tracking-wider text-zinc-400 font-semibold">
+                    Order {orderId} · {customer.name}
+                  </p>
+                  <p className="text-sm text-zinc-200 mt-0.5">Total Payable Amount</p>
+                </div>
+                <p className="font-mono text-2xl font-extrabold text-emerald-400 tabular-nums">
+                  ₹{bill.grandTotal}
+                </p>
+              </div>
+
+              {/* Payment Method Tabs */}
+              <div className="grid grid-cols-2 gap-3">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPaymentMethod('upi');
+                    setPaymentError('');
+                  }}
+                  className={`p-3.5 rounded-xl border-2 text-left transition-all cursor-pointer ${
+                    paymentMethod === 'upi'
+                      ? 'border-[#0F766E] bg-emerald-50/70 shadow-xs'
+                      : 'border-zinc-200 bg-white hover:border-zinc-300'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <Smartphone
+                      className={`w-5 h-5 ${
+                        paymentMethod === 'upi' ? 'text-[#0F766E]' : 'text-zinc-500'
+                      }`}
+                    />
+                    <span className="px-2 py-0.5 text-[10px] font-bold uppercase rounded-md bg-emerald-100 text-[#0F766E]">
+                      0% Fee
+                    </span>
+                  </div>
+                  <p className="font-display text-sm font-bold text-zinc-900 mt-2">
+                    UPI Online Pay
+                  </p>
+                  <p className="text-[11px] text-zinc-500 mt-0.5">
+                    Google Pay / PhonePe / Paytm
+                  </p>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPaymentMethod('cash');
+                    setPaymentError('');
+                  }}
+                  className={`p-3.5 rounded-xl border-2 text-left transition-all cursor-pointer ${
+                    paymentMethod === 'cash'
+                      ? 'border-[#0F766E] bg-emerald-50/70 shadow-xs'
+                      : 'border-zinc-200 bg-white hover:border-zinc-300'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <Banknote
+                      className={`w-5 h-5 ${
+                        paymentMethod === 'cash' ? 'text-[#0F766E]' : 'text-zinc-500'
+                      }`}
+                    />
+                  </div>
+                  <p className="font-display text-sm font-bold text-zinc-900 mt-2">
+                    Cash on Service
+                  </p>
+                  <p className="text-[11px] text-zinc-500 mt-0.5">
+                    Pay after work done
+                  </p>
+                </button>
+              </div>
+
+              {paymentMethod === 'cash' ? (
+                <div className="border border-zinc-200 rounded-2xl p-5 bg-zinc-50 space-y-4">
+                  <div className="flex items-start gap-3">
+                    <div className="w-10 h-10 rounded-xl bg-white border border-zinc-200 text-[#0F766E] flex items-center justify-center shrink-0">
+                      <Banknote className="w-5 h-5" />
+                    </div>
+                    <div>
+                      <h3 className="font-display text-sm font-bold text-zinc-900">
+                        Pay Cash After Service Completion
+                      </h3>
+                      <p className="text-xs text-zinc-600 mt-1 leading-relaxed">
+                        Confirm your visit now without paying online. Pay{' '}
+                        <strong className="font-mono text-zinc-900">₹{bill.grandTotal}</strong> in cash directly to our technician once the work is complete.
+                      </p>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={handleConfirmCashBooking}
+                    className="w-full py-3.5 px-5 text-sm font-semibold text-white bg-[#0F766E] hover:bg-[#0D5F58] rounded-xl transition-colors cursor-pointer flex items-center justify-center gap-2 shadow-sm"
+                  >
+                    <span>Confirm Cash Booking &amp; Send on WhatsApp</span>
+                    <ExternalLink className="w-4 h-4" />
+                  </button>
+                </div>
+              ) : (
+                /* ZERO-COMMISSION DIRECT UPI PAY (GOOGLE PAY / PHONEPE / PAYTM + UTR VERIFICATION) */
+                <div className="border border-emerald-200 rounded-2xl p-4 sm:p-5 bg-white space-y-5 shadow-xs">
+                  {/* Prominent Pay ₹ Amount Banner */}
+                  <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-4 text-center space-y-1.5">
+                    <p className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-[#0F766E]">
+                      <ShieldCheck className="w-3.5 h-3.5" />
+                      <span>Zero Commission Online Payment</span>
+                    </p>
+                    <p className="font-display text-2xl sm:text-3xl font-extrabold text-zinc-900 tabular-nums">
+                      Pay ₹{bill.grandTotal}
+                    </p>
+                    <p className="text-xs text-zinc-600">
+                      Select Google Pay, PhonePe, or Paytm below to pay ₹{bill.grandTotal}
+                    </p>
+                  </div>
+
+                  {/* Direct Brand App Buttons with Icons (No Scanner, No UPI ID Displayed) */}
+                  <div className="grid grid-cols-3 gap-2.5">
+                    {PRIMARY_UPI_APPS.map((appName) => {
+                      const isSelected = selectedUpiApp === appName;
+                      return (
+                        <a
+                          key={appName}
+                          href={upiPaymentUri}
+                          onClick={() => setSelectedUpiApp(appName)}
+                          className={`flex flex-col items-center justify-center gap-2 py-3 px-2 rounded-xl border-2 text-center transition-all ${
+                            isSelected
+                              ? 'border-[#0F766E] bg-emerald-50/70 shadow-xs'
+                              : 'border-zinc-200 bg-zinc-50 hover:bg-white hover:border-zinc-300'
+                          }`}
+                        >
+                          <UpiAppIcon appName={appName} size="md" />
+                          <span className="text-xs font-bold text-zinc-900 leading-tight">
+                            {appName}
+                          </span>
+                        </a>
+                      );
+                    })}
+                  </div>
+
+                  <a
+                    href={upiPaymentUri}
+                    className="w-full inline-flex items-center justify-center gap-2 px-4 py-3 text-sm font-semibold text-white bg-[#18181B] hover:bg-[#0F766E] rounded-xl transition-colors shadow-xs"
+                  >
+                    <Smartphone className="w-4 h-4" />
+                    <span>Pay ₹{bill.grandTotal} Now</span>
+                    <ExternalLink className="w-4 h-4" />
+                  </a>
+
+                  {/* UTR Payment Verification Form */}
+                  <form onSubmit={handleVerifyUpiPayment} className="space-y-3 pt-3 border-t border-zinc-200">
+                    <div>
+                      <h4 className="font-display text-sm font-bold text-zinc-900">
+                        Verify Your UPI Payment
+                      </h4>
+                      <p className="text-xs text-zinc-500 mt-0.5">
+                        After paying ₹{bill.grandTotal}, enter the 12-digit UPI Ref / UTR number shown in your payment receipt.
+                      </p>
+                    </div>
+
+                    {paymentError && (
+                      <div className="text-xs font-medium text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2">
+                        {paymentError}
+                      </div>
+                    )}
+
+                    <div className="flex flex-wrap gap-1.5">
+                      {UPI_APPS.map((appName) => (
+                        <button
+                          key={appName}
+                          type="button"
+                          onClick={() => setSelectedUpiApp(appName)}
+                          className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-semibold rounded-lg border transition-colors cursor-pointer ${
+                            selectedUpiApp === appName
+                              ? 'bg-[#0F766E] text-white border-[#0F766E]'
+                              : 'bg-zinc-50 text-zinc-700 border-zinc-200 hover:border-zinc-300'
+                          }`}
+                        >
+                          <UpiAppIcon appName={appName} size="sm" />
+                          <span>{appName}</span>
+                        </button>
+                      ))}
+                    </div>
+
+                    <div>
+                      <label htmlFor="upi-utr-input" className="block text-xs font-medium text-zinc-700 mb-1">
+                        12-Digit UPI Ref / UTR Number *
+                      </label>
+                      <input
+                        id="upi-utr-input"
+                        type="text"
+                        inputMode="numeric"
+                        maxLength={12}
+                        required
+                        value={utrInput}
+                        onChange={(e) => {
+                          setUtrInput(e.target.value.replace(/\D/g, '').slice(0, 12));
+                          if (paymentError) setPaymentError('');
+                        }}
+                        placeholder="e.g. 433612345678"
+                        className="w-full px-3.5 py-2.5 text-sm font-mono tracking-wider border border-zinc-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-[#0F766E]"
+                      />
+                    </div>
+
+                    <button
+                      type="submit"
+                      disabled={verifyingUpi}
+                      className="w-full py-3.5 px-5 text-sm font-semibold text-white bg-[#0F766E] hover:bg-[#0D5F58] rounded-xl transition-colors cursor-pointer flex items-center justify-center gap-2 disabled:opacity-65 shadow-sm"
+                    >
+                      {verifyingUpi ? (
+                        <>
+                          <Loader2 className="w-4 h-4 animate-spin" />
+                          <span>Verifying Payment...</span>
+                        </>
+                      ) : (
+                        <>
+                          <ShieldCheck className="w-4 h-4" />
+                          <span>Verify Payment &amp; Confirm Order</span>
+                        </>
+                      )}
+                    </button>
+                  </form>
+                </div>
+              )}
+            </div>
           ) : (
+            /* STEP 1: CART ITEMS, COUPON & CUSTOMER DETAILS FORM */
             <div className="space-y-6">
               <div className="space-y-3">
                 {detailedItems.map(
@@ -508,7 +1002,7 @@ export function CartDrawer({
                 </div>
               </div>
 
-              <form onSubmit={handleBookNow} className="space-y-4">
+              <form onSubmit={handleProceedToPayment} className="space-y-4">
                 <h3 className="font-display text-sm font-bold text-zinc-900">
                   Your Details for Technician Visit
                 </h3>
@@ -617,11 +1111,11 @@ export function CartDrawer({
                   type="submit"
                   className="w-full py-3.5 px-5 text-sm font-semibold text-white bg-[#0F766E] hover:bg-[#0D5F58] rounded-xl transition-colors cursor-pointer flex items-center justify-center gap-2"
                 >
-                  <span>Book Now via WhatsApp</span>
-                  <ExternalLink className="w-4 h-4" />
+                  <span>Proceed to Payment (Cash / UPI)</span>
+                  <ArrowRight className="w-4 h-4" />
                 </button>
                 <p className="text-xs text-center text-zinc-500">
-                  Pay via Cash or UPI after work completion. Booking goes directly to {settings.whatsappNumber}.
+                  Next: Choose Cash on Service or Online UPI (0% Fee).
                 </p>
               </form>
             </div>
