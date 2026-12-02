@@ -8,7 +8,9 @@ import {
   ExternalLink,
   Loader2,
   Minus,
+  Phone,
   Plus,
+  QrCode,
   RotateCcw,
   ShieldCheck,
   ShoppingBag,
@@ -279,6 +281,8 @@ export function CartDrawer({
   );
   const [verifyingUpi, setVerifyingUpi] = useState(false);
   const [paymentError, setPaymentError] = useState('');
+  const [showFallbackPayOptions, setShowFallbackPayOptions] = useState(false);
+  const [copiedPayField, setCopiedPayField] = useState<'phone' | 'upi' | null>(null);
   const upiLaunchedAtRef = useRef<number | null>(initialSession?.upiLaunchedAt ?? null);
   const autoVerifyLockRef = useRef<boolean>(false);
 
@@ -290,8 +294,9 @@ export function CartDrawer({
   const [copied, setCopied] = useState(false);
 
   const upiId = (settings.upiId || 'ad62raj@okicici').trim();
-  const returnWebsiteUrl =
-    typeof window !== 'undefined' ? `${window.location.origin}${window.location.pathname}` : undefined;
+  const upiAccountPhone = (settings.upiAccountNumber || '9661912470').trim();
+  const upiQrImage =
+    settings.upiQrImage || '/assets/aistudio/Screenshot_2026_1202_022246_22248bbc.png';
 
   const detailedItems = cart
     .map((entry) => {
@@ -336,10 +341,18 @@ export function CartDrawer({
     upiId,
     merchantName: 'Aurangabad Service',
     amount: bill.grandTotal,
-    orderId: autoUpiRef || orderId,
-    note: `Order ${orderId} Ref ${autoUpiRef}`,
-    returnUrl: returnWebsiteUrl,
+    note: `Aurangabad Service ${orderId}`,
   });
+
+  const handleCopyPayDetail = async (field: 'phone' | 'upi', value: string) => {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopiedPayField(field);
+      window.setTimeout(() => setCopiedPayField(null), 2200);
+    } catch {
+      setCopiedPayField(null);
+    }
+  };
 
   const applyCouponRecord = (coupon: CouponItem) => {
     setCouponError('');
@@ -590,9 +603,12 @@ export function CartDrawer({
     setUtrInput(freshRef);
     setAwaitingUpiReturn(false);
     setReturnedFromUpiApp(false);
+    setShowFallbackPayOptions(true);
     upiLaunchedAtRef.current = null;
     autoVerifyLockRef.current = false;
-    setPaymentError('Payment was cancelled. You can retry with any UPI app or choose Cash on Service.');
+    setPaymentError(
+      'If Google Pay showed "declined for security reasons", copy our Mobile Number / UPI ID or scan QR below to pay cleanly.',
+    );
   };
 
   // Persist active payment step across tab discard/reload when mobile switches back from GPay/PhonePe/Paytm
@@ -1003,6 +1019,86 @@ export function CartDrawer({
                     <ExternalLink className="w-4 h-4" />
                   </a>
 
+                  {/* 1-Tap Fallback Toggle if Google Pay declines personal UPI intent */}
+                  <button
+                    type="button"
+                    onClick={() => setShowFallbackPayOptions((prev) => !prev)}
+                    className="w-full py-2 px-3 text-xs font-semibold text-[#0F766E] bg-emerald-50/70 hover:bg-emerald-100/80 border border-emerald-200 rounded-xl transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <QrCode className="w-3.5 h-3.5" />
+                    <span>
+                      {showFallbackPayOptions
+                        ? 'Hide Mobile No., UPI ID & QR Code'
+                        : 'App declined? Pay via Mobile No., UPI ID or QR'}
+                    </span>
+                  </button>
+
+                  {showFallbackPayOptions && (
+                    <div className="bg-zinc-50 border border-zinc-200 rounded-xl p-3.5 space-y-3">
+                      <p className="text-[11px] font-medium text-zinc-600 leading-relaxed">
+                        If Google Pay says <span className="font-semibold text-zinc-800">&ldquo;use a mobile number, UPI ID, or QR code&rdquo;</span>, pay{' '}
+                        <strong className="font-mono text-zinc-900">₹{bill.grandTotal}</strong> using any option below, then tap Verify:
+                      </p>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        <div className="bg-white border border-zinc-200 rounded-lg p-2.5 flex items-center justify-between gap-2">
+                          <div className="min-w-0">
+                            <p className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500 flex items-center gap-1">
+                              <Phone className="w-3 h-3 text-[#0F766E]" />
+                              <span>Mobile Number</span>
+                            </p>
+                            <p className="font-mono text-xs font-bold text-zinc-900 truncate mt-0.5">
+                              {upiAccountPhone}
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => handleCopyPayDetail('phone', upiAccountPhone)}
+                            className="px-2.5 py-1.5 text-[11px] font-semibold text-white bg-[#0F766E] hover:bg-[#0D5F58] rounded-md shrink-0 cursor-pointer"
+                          >
+                            {copiedPayField === 'phone' ? 'Copied' : 'Copy'}
+                          </button>
+                        </div>
+
+                        <div className="bg-white border border-zinc-200 rounded-lg p-2.5 flex items-center justify-between gap-2">
+                          <div className="min-w-0">
+                            <p className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
+                              UPI ID
+                            </p>
+                            <p className="font-mono text-xs font-bold text-zinc-900 truncate mt-0.5">
+                              {upiId}
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => handleCopyPayDetail('upi', upiId)}
+                            className="px-2.5 py-1.5 text-[11px] font-semibold text-white bg-[#18181B] hover:bg-zinc-800 rounded-md shrink-0 cursor-pointer"
+                          >
+                            {copiedPayField === 'upi' ? 'Copied' : 'Copy'}
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="bg-white border border-zinc-200 rounded-xl p-3 flex items-center gap-3">
+                        <div className="w-24 h-24 rounded-lg overflow-hidden bg-zinc-900 border border-zinc-200 p-1 shrink-0">
+                          <img
+                            src={upiQrImage}
+                            alt="Aurangabad Service UPI QR Code"
+                            className="w-full h-full object-contain rounded bg-white"
+                          />
+                        </div>
+                        <div className="text-xs text-zinc-600 space-y-1">
+                          <p className="font-display font-bold text-zinc-900">
+                            Scan QR to Pay ₹{bill.grandTotal}
+                          </p>
+                          <p className="text-[11px] leading-relaxed">
+                            Scan this QR from Google Pay, PhonePe, or Paytm, or copy the mobile number above.
+                          </p>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
                   {awaitingUpiReturn && (
                     <div className="bg-emerald-50 border border-emerald-200 rounded-xl px-3.5 py-3 space-y-2.5">
                       <div className="flex items-center gap-2.5 text-xs font-medium text-[#0F766E]">
@@ -1017,7 +1113,7 @@ export function CartDrawer({
                         className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-zinc-700 hover:text-zinc-900 underline cursor-pointer"
                       >
                         <RotateCcw className="w-3 h-3" />
-                        <span>Cancelled or didn&apos;t open? Reset &amp; retry</span>
+                        <span>Declined or cancelled? Pay via Number / UPI ID / QR</span>
                       </button>
                     </div>
                   )}
@@ -1049,7 +1145,7 @@ export function CartDrawer({
                           className="w-full py-2.5 px-3 text-xs font-semibold text-zinc-800 bg-white border border-zinc-300 hover:bg-zinc-100 rounded-lg transition-colors cursor-pointer flex items-center justify-center gap-1.5"
                         >
                           <RotateCcw className="w-3.5 h-3.5" />
-                          <span>Payment Cancelled</span>
+                          <span>Declined / Use No. or QR</span>
                         </button>
                       </div>
                     </div>

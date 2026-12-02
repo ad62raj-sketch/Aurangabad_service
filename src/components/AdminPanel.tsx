@@ -1293,6 +1293,9 @@ export function AdminPanel({
                     placeholder="ad62raj@okicici"
                     className="w-full px-3.5 py-2.5 text-sm font-mono border border-zinc-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F766E]"
                   />
+                  <p className="text-[11px] text-zinc-500 mt-1.5 leading-relaxed">
+                    Note: Google Pay blocks direct website payment links to personal UPI IDs (like @okicici) and asks users to pay via Mobile Number, UPI ID, or QR Code. To allow direct 1-tap Google Pay links at 0% fee, enter a Google Pay for Business / PhonePe Business / Paytm Business Merchant UPI ID here.
+                  </p>
                 </div>
 
                 <div>

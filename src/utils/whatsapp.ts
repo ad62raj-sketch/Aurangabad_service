@@ -224,18 +224,11 @@ export function buildUpiPaymentUri(params: {
   upiId: string;
   merchantName: string;
   amount: number;
-  orderId: string;
   note: string;
-  returnUrl?: string;
 }): string {
   const pa = params.upiId.trim() || 'ad62raj@okicici';
   const pn = params.merchantName.trim() || 'Aurangabad Service';
   const am = Math.max(1, Number(params.amount) || 0).toFixed(2);
-  const tr = params.orderId.replace(/[^a-zA-Z0-9]/g, '').slice(0, 35) || `ORD${Date.now()}`;
   const tn = params.note.trim().slice(0, 50) || 'Aurangabad Service Booking';
-  const baseUri = `upi://pay?pa=${encodeURIComponent(pa)}&pn=${encodeURIComponent(pn)}&am=${am}&cu=INR&tr=${encodeURIComponent(tr)}&tn=${encodeURIComponent(tn)}`;
-  if (params.returnUrl && /^https?:\/\//i.test(params.returnUrl)) {
-    return `${baseUri}&url=${encodeURIComponent(params.returnUrl)}`;
-  }
-  return baseUri;
+  return `upi://pay?pa=${encodeURIComponent(pa)}&pn=${encodeURIComponent(pn)}&am=${am}&cu=INR&tn=${encodeURIComponent(tn)}`;
 }
