@@ -2,6 +2,9 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
   Check,
+  ChevronLeft,
+  ChevronRight,
+  LayoutGrid,
   Lock,
   Minus,
   Plus,
@@ -38,8 +41,6 @@ import type {
 import { calculateBillSummary, getCartKey } from './utils/whatsapp.ts';
 
 const LOCAL_CART_KEY = 'aurangabad_service_cart_v1';
-const CATEGORY_PREVIEW_LIMIT = 6;
-const IG_POPUP_SEEN_KEY = 'aurangabad_ig_popup_seen';
 
 export default function App() {
   const [dbServices, setDbServices] = useState<ServiceItem[] | null>(null);
@@ -105,6 +106,8 @@ export default function App() {
   });
 
   const [expandedCategories, setExpandedCategories] = useState<Record<string, boolean>>({});
+  const [viewAllServicesOpen, setViewAllServicesOpen] = useState<boolean>(false);
+  const categorySliderRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const [igReady, setIgReady] = useState<boolean>(false);
   const [igModalOpen, setIgModalOpen] = useState<boolean>(false);
   const [paymentSuccess, setPaymentSuccess] = useState<{
@@ -285,15 +288,8 @@ export default function App() {
     }
   }, [totalCartItems]);
 
-  // Trigger Instagram follow popup 10 seconds after opening the website
+  // Trigger top Instagram follow notification 10 seconds after opening the website
   useEffect(() => {
-    try {
-      if (sessionStorage.getItem(IG_POPUP_SEEN_KEY) === '1') {
-        return;
-      }
-    } catch {
-      // Ignore storage access issues
-    }
     const timer = window.setTimeout(() => {
       setIgReady(true);
     }, 10000);
@@ -315,11 +311,6 @@ export default function App() {
     if (!anyBlockingModalOpen) {
       setIgModalOpen(true);
       setIgReady(false);
-      try {
-        sessionStorage.setItem(IG_POPUP_SEEN_KEY, '1');
-      } catch {
-        // Ignore storage access issues
-      }
     }
   }, [
     igReady,
@@ -332,6 +323,16 @@ export default function App() {
     couponCelebration.visible,
     paymentSuccess.visible,
   ]);
+
+  const scrollCategorySlider = (category: string, direction: 'left' | 'right') => {
+    const container = categorySliderRefs.current[category];
+    if (!container) return;
+    const step = Math.max(240, Math.round(container.clientWidth * 0.8));
+    container.scrollBy({
+      left: direction === 'right' ? step : -step,
+      behavior: 'smooth',
+    });
+  };
 
   const getCartQty = (serviceId: string): number =>
     cart.find((c) => c.cartKey === getCartKey(serviceId))?.quantity ?? 0;
@@ -722,16 +723,19 @@ export default function App() {
             </div>
           </div>
 
-          {/* Interactive Category Filter Bar + Book Your Own Service Button */}
+          {/* Interactive Category Filter Bar + View All Services + Book Your Own Service */}
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-1.5 p-1 bg-zinc-100 rounded-xl w-fit max-w-full overflow-x-auto">
               {categories.map((cat) => (
                 <button
                   key={cat}
                   type="button"
-                  onClick={() => setSelectedCategory(cat)}
+                  onClick={() => {
+                    setSelectedCategory(cat);
+                    setViewAllServicesOpen(false);
+                  }}
                   className={`px-4 py-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                    selectedCategory.toLowerCase() === cat.toLowerCase()
+                    !viewAllServicesOpen && selectedCategory.toLowerCase() === cat.toLowerCase()
                       ? 'bg-white text-zinc-900 shadow-sm'
                       : 'text-zinc-600 hover:text-zinc-900'
                   }`}
@@ -741,17 +745,36 @@ export default function App() {
               ))}
             </div>
 
-            <button
-              type="button"
-              onClick={() => setCustomServiceModalOpen(true)}
-              className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-[#0F766E] bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-xl transition-colors whitespace-nowrap cursor-pointer"
-            >
-              <Wrench className="w-3.5 h-3.5" />
-              <span>Book Your Own Service</span>
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setViewAllServicesOpen((prev) => !prev)}
+                className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-xl border transition-colors whitespace-nowrap cursor-pointer ${
+                  viewAllServicesOpen
+                    ? 'bg-[#18181B] text-white border-[#18181B]'
+                    : 'bg-white text-zinc-900 border-zinc-300 hover:border-[#0F766E] hover:text-[#0F766E]'
+                }`}
+              >
+                <LayoutGrid className="w-3.5 h-3.5" />
+                <span>
+                  {viewAllServicesOpen
+                    ? 'Back to Slide View'
+                    : `View All Services (${storeData.services.length})`}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setCustomServiceModalOpen(true)}
+                className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-[#0F766E] bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-xl transition-colors whitespace-nowrap cursor-pointer"
+              >
+                <Wrench className="w-3.5 h-3.5" />
+                <span>Book Your Own Service</span>
+              </button>
+            </div>
           </div>
 
-          {/* Service Grid: Search Results OR Category Groups (5-6 items + See All Services) */}
+          {/* Service Catalog: Search Results / Full Vertical Grid ("View All Services") / Horizontal Category Sliders */}
           {searchQuery.trim() ? (
             filteredServices.length === 0 ? (
               <div className="bg-white border border-zinc-200 rounded-2xl p-12 text-center space-y-4">
@@ -796,6 +819,39 @@ export default function App() {
                 ))}
               </div>
             )
+          ) : viewAllServicesOpen ? (
+            <div className="space-y-4">
+              <div className="flex items-center justify-between gap-3 border-b border-zinc-200 pb-2.5">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <h3 className="font-display text-lg sm:text-xl font-bold text-zinc-900 truncate">
+                    All Services
+                  </h3>
+                  <span className="px-2 py-0.5 text-xs font-mono font-semibold bg-zinc-100 text-zinc-700 rounded-md shrink-0">
+                    {filteredServices.length}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setViewAllServicesOpen(false)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-zinc-700 bg-zinc-100 hover:bg-zinc-200 rounded-lg transition-colors shrink-0 cursor-pointer"
+                >
+                  <span>Back to Slide View</span>
+                </button>
+              </div>
+
+              <div className="grid grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-5 lg:gap-6">
+                {filteredServices.map((service) => (
+                  <ServiceCard
+                    key={service.id}
+                    service={service}
+                    quantity={getCartQty(service.id)}
+                    onAdd={(id) => handleAddToCart(id, true)}
+                    onUpdateQty={handleUpdateCartQty}
+                    onViewDetails={(svc) => setDetailService(svc)}
+                  />
+                ))}
+              </div>
+            </div>
           ) : categorySections.length === 0 ? (
             <div className="bg-white border border-zinc-200 rounded-2xl p-12 text-center space-y-4">
               <p className="font-display text-base font-semibold text-zinc-900">
@@ -810,18 +866,14 @@ export default function App() {
               </button>
             </div>
           ) : (
-            <div className="space-y-10">
+            <div className="space-y-8">
               {categorySections.map(({ category, services: catServices }) => {
                 const isExpanded = Boolean(expandedCategories[category]);
-                const hasMore = catServices.length > CATEGORY_PREVIEW_LIMIT;
-                const visibleServices = isExpanded
-                  ? catServices
-                  : catServices.slice(0, CATEGORY_PREVIEW_LIMIT);
 
                 return (
-                  <div key={category} className="space-y-4">
-                    <div className="flex items-center justify-between gap-3 border-b border-zinc-200 pb-2.5">
-                      <div className="flex items-center gap-2.5 min-w-0">
+                  <div key={category} className="space-y-3.5">
+                    <div className="flex items-center justify-between gap-2 border-b border-zinc-200 pb-2.5">
+                      <div className="flex items-center gap-2 min-w-0">
                         <h3 className="font-display text-lg sm:text-xl font-bold text-zinc-900 truncate">
                           {category} Services
                         </h3>
@@ -830,7 +882,28 @@ export default function App() {
                         </span>
                       </div>
 
-                      {hasMore ? (
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {!isExpanded && (
+                          <div className="hidden sm:flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => scrollCategorySlider(category, 'left')}
+                              aria-label={`Slide ${category} services left`}
+                              className="p-1.5 text-zinc-700 bg-white border border-zinc-200 hover:border-zinc-400 rounded-lg transition-colors cursor-pointer"
+                            >
+                              <ChevronLeft className="w-4 h-4" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => scrollCategorySlider(category, 'right')}
+                              aria-label={`Slide ${category} services right`}
+                              className="p-1.5 text-zinc-700 bg-white border border-zinc-200 hover:border-zinc-400 rounded-lg transition-colors cursor-pointer"
+                            >
+                              <ChevronRight className="w-4 h-4" />
+                            </button>
+                          </div>
+                        )}
+
                         <button
                           type="button"
                           onClick={() =>
@@ -839,41 +912,54 @@ export default function App() {
                               [category]: !prev[category],
                             }))
                           }
-                          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-[#0F766E] bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg transition-colors shrink-0 cursor-pointer"
+                          className="inline-flex items-center gap-1.5 px-3 sm:px-3.5 py-1.5 text-xs font-semibold text-[#0F766E] bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg transition-colors shrink-0 cursor-pointer"
                         >
                           <span>
                             {isExpanded
-                              ? 'Show Less'
-                              : `See All Services (${catServices.length})`}
+                              ? 'Slide View'
+                              : `View All Services (${catServices.length})`}
                           </span>
                           <ArrowRight className="w-3.5 h-3.5" />
                         </button>
-                      ) : (
-                        selectedCategory === 'All' && (
-                          <button
-                            type="button"
-                            onClick={() => setSelectedCategory(category)}
-                            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-[#0F766E] bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg transition-colors shrink-0 cursor-pointer"
-                          >
-                            <span>See All Services</span>
-                            <ArrowRight className="w-3.5 h-3.5" />
-                          </button>
-                        )
-                      )}
+                      </div>
                     </div>
 
-                    <div className="grid grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-5 lg:gap-6">
-                      {visibleServices.map((service) => (
-                        <ServiceCard
-                          key={service.id}
-                          service={service}
-                          quantity={getCartQty(service.id)}
-                          onAdd={(id) => handleAddToCart(id, true)}
-                          onUpdateQty={handleUpdateCartQty}
-                          onViewDetails={(svc) => setDetailService(svc)}
-                        />
-                      ))}
-                    </div>
+                    {isExpanded ? (
+                      <div className="grid grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-5 lg:gap-6">
+                        {catServices.map((service) => (
+                          <ServiceCard
+                            key={service.id}
+                            service={service}
+                            quantity={getCartQty(service.id)}
+                            onAdd={(id) => handleAddToCart(id, true)}
+                            onUpdateQty={handleUpdateCartQty}
+                            onViewDetails={(svc) => setDetailService(svc)}
+                          />
+                        ))}
+                      </div>
+                    ) : (
+                      <div
+                        ref={(el) => {
+                          categorySliderRefs.current[category] = el;
+                        }}
+                        className="flex flex-nowrap gap-3 sm:gap-4 overflow-x-auto pb-2 snap-x snap-mandatory scroll-smooth"
+                      >
+                        {catServices.map((service) => (
+                          <div
+                            key={service.id}
+                            className="w-[47%] min-w-[164px] sm:w-[240px] lg:w-[270px] shrink-0 snap-start"
+                          >
+                            <ServiceCard
+                              service={service}
+                              quantity={getCartQty(service.id)}
+                              onAdd={(id) => handleAddToCart(id, true)}
+                              onUpdateQty={handleUpdateCartQty}
+                              onViewDetails={(svc) => setDetailService(svc)}
+                            />
+                          </div>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 );
               })}

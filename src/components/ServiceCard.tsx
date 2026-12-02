@@ -24,7 +24,7 @@ export function ServiceCard({
   const savings = Math.max(0, service.originalPrice - service.discountPrice);
 
   return (
-    <article className="group bg-white border border-zinc-200 rounded-xl overflow-hidden flex flex-col transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md">
+    <article className="group h-full bg-white border border-zinc-200 rounded-xl overflow-hidden flex flex-col transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md">
       <div className="relative aspect-[4/3] bg-zinc-100 overflow-hidden">
         <ResilientImage
           src={service.image}
