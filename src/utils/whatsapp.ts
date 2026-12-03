@@ -174,7 +174,9 @@ export function buildWhatsAppMessage(
     if (payment.method === 'upi') {
       lines.push(
         'Payment Method: Online UPI (0% Fee)',
-        'Payment Status: VERIFIED & PAID',
+        payment.status === 'verification_in_progress'
+          ? 'Payment Status: VERIFICATION IN PROGRESS (Paid via UPI)'
+          : 'Payment Status: VERIFIED & PAID',
         ...(payment.upiApp ? [`UPI App: ${payment.upiApp}`] : []),
         ...(payment.utr ? [`UPI Ref / UTR: ${payment.utr}`] : []),
         `Amount Paid: Rs.${payment.amount}`,
@@ -231,4 +233,23 @@ export function buildUpiPaymentUri(params: {
   const am = Math.max(1, Number(params.amount) || 0).toFixed(2);
   const tn = params.note.trim().slice(0, 50) || 'Aurangabad Service Booking';
   return `upi://pay?pa=${encodeURIComponent(pa)}&pn=${encodeURIComponent(pn)}&am=${am}&cu=INR&tn=${encodeURIComponent(tn)}`;
+}
+
+export function getAndroidUpiAppPackage(appName: string): string | null {
+  switch (appName) {
+    case 'Google Pay':
+      return 'com.google.android.apps.nbu.paisa.user';
+    case 'PhonePe':
+      return 'com.phonepe.app';
+    case 'Paytm':
+      return 'net.one97.paytm';
+    default:
+      return null;
+  }
+}
+
+export function getAndroidUpiAppLaunchIntent(appName: string): string | null {
+  const pkg = getAndroidUpiAppPackage(appName);
+  if (!pkg) return null;
+  return `intent://#Intent;action=android.intent.action.MAIN;category=android.intent.category.LAUNCHER;package=${pkg};end`;
 }

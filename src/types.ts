@@ -70,7 +70,7 @@ export interface CustomerBookingDetails {
 
 export interface BookingPaymentInfo {
   method: PaymentMethod;
-  status: 'cash_on_service' | 'verified';
+  status: 'cash_on_service' | 'verification_in_progress' | 'verified';
   amount: number;
   orderId: string;
   utr?: string;

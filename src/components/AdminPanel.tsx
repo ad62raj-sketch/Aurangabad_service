@@ -1168,12 +1168,16 @@ export function AdminPanel({
                           <span
                             className={`px-2 py-0.5 text-[10px] font-bold uppercase rounded-md ${
                               order.payment.method === 'upi'
-                                ? 'bg-emerald-100 text-[#0F766E]'
+                                ? order.payment.status === 'verification_in_progress'
+                                  ? 'bg-amber-100 text-amber-800'
+                                  : 'bg-emerald-100 text-[#0F766E]'
                                 : 'bg-zinc-100 text-zinc-700'
                             }`}
                           >
                             {order.payment.method === 'upi'
-                              ? `UPI Verified (${order.payment.upiApp || 'UPI'})`
+                              ? order.payment.status === 'verification_in_progress'
+                                ? `UPI Verification Pending (${order.payment.upiApp || 'UPI'})`
+                                : `UPI Verified (${order.payment.upiApp || 'UPI'})`
                               : 'Cash on Service'}
                           </span>
                           {order.payment.utr && (

@@ -83,7 +83,7 @@ export default function App() {
       const savedCheckout = sessionStorage.getItem('aurangabad_active_checkout_v1');
       if (savedCheckout) {
         const parsed = JSON.parse(savedCheckout) as { checkoutStep?: string };
-        return parsed.checkoutStep === 'payment';
+        return parsed.checkoutStep === 'payment' || parsed.checkoutStep === 'confirmed';
       }
     } catch {
       // Ignore storage read errors
@@ -942,12 +942,12 @@ export default function App() {
                         ref={(el) => {
                           categorySliderRefs.current[category] = el;
                         }}
-                        className="flex flex-nowrap gap-3 sm:gap-4 overflow-x-auto pb-2 snap-x snap-mandatory scroll-smooth"
+                        className="-mx-4 px-4 sm:mx-0 sm:px-0 flex flex-nowrap gap-3 sm:gap-4 overflow-x-auto pb-2 snap-x snap-mandatory scroll-smooth"
                       >
                         {catServices.map((service) => (
                           <div
                             key={service.id}
-                            className="w-[47%] min-w-[164px] sm:w-[240px] lg:w-[270px] shrink-0 snap-start"
+                            className="w-[64%] min-w-[210px] sm:w-[38%] md:w-[36%] lg:w-[28.5%] shrink-0 snap-start"
                           >
                             <ServiceCard
                               service={service}

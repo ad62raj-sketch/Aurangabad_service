@@ -219,7 +219,7 @@ interface StoredBookingRecord {
   };
   payment: {
     method: 'cash' | 'upi';
-    status: 'cash_on_service' | 'verified';
+    status: 'cash_on_service' | 'verification_in_progress' | 'verified';
     amount: number;
     orderId: string;
     utr?: string;
@@ -362,7 +362,7 @@ async function startServer() {
       customer,
       payment: {
         method: 'upi',
-        status: 'verified',
+        status: 'verification_in_progress',
         amount,
         orderId,
         utr: rawUtr,

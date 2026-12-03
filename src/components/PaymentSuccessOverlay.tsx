@@ -1,5 +1,4 @@
-import { useEffect } from 'react';
-import { ShieldCheck } from 'lucide-react';
+import { CheckCircle2, Clock, ShieldCheck, X } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 
 interface PaymentSuccessOverlayProps {
@@ -17,14 +16,6 @@ export function PaymentSuccessOverlay({
   orderId,
   onComplete,
 }: PaymentSuccessOverlayProps) {
-  useEffect(() => {
-    if (!visible) return;
-    const timer = window.setTimeout(() => {
-      onComplete();
-    }, 3000);
-    return () => window.clearTimeout(timer);
-  }, [visible, onComplete]);
-
   return (
     <AnimatePresence>
       {visible && (
@@ -33,93 +24,79 @@ export function PaymentSuccessOverlay({
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           transition={{ duration: 0.25 }}
-          role="status"
-          aria-live="assertive"
-          aria-label="Payment Successful"
-          className="fixed inset-0 z-[95] bg-gradient-to-br from-emerald-500 via-emerald-600 to-green-700 text-white flex flex-col items-center justify-center p-6 text-center"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Order Done and Payment Verification in Progress"
+          className="fixed inset-0 z-[95] bg-black/55 backdrop-blur-[3px] flex items-center justify-center p-4"
         >
           <motion.div
-            initial={{ scale: 0.6, opacity: 0 }}
-            animate={{ scale: 1, opacity: 1 }}
-            exit={{ scale: 0.9, opacity: 0 }}
-            transition={{ type: 'spring', stiffness: 320, damping: 22 }}
-            className="max-w-sm w-full flex flex-col items-center"
+            initial={{ scale: 0.85, opacity: 0, y: 18 }}
+            animate={{ scale: 1, opacity: 1, y: 0 }}
+            exit={{ scale: 0.92, opacity: 0, y: 12 }}
+            transition={{ type: 'spring', stiffness: 320, damping: 24 }}
+            className="relative max-w-md w-full bg-white rounded-3xl shadow-2xl border border-emerald-200 overflow-hidden text-center"
           >
-            {/* Animated White Checkmark Badge */}
-            <div className="relative w-24 h-24 rounded-full bg-white shadow-2xl flex items-center justify-center mb-6">
-              <motion.div
-                initial={{ scale: 0.8, opacity: 0.6 }}
-                animate={{ scale: 1.35, opacity: 0 }}
-                transition={{ duration: 1.1, repeat: 2, ease: 'easeOut' }}
-                className="absolute inset-0 rounded-full border-4 border-white/60"
-              />
-              <svg
-                viewBox="0 0 52 52"
-                className="w-12 h-12 text-emerald-600"
-                fill="none"
-                aria-hidden="true"
-              >
-                <motion.path
-                  d="M14 27.5 L22.5 36 L39 17"
-                  stroke="currentColor"
-                  strokeWidth="5.5"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  initial={{ pathLength: 0 }}
-                  animate={{ pathLength: 1 }}
-                  transition={{ duration: 0.45, delay: 0.12, ease: 'easeOut' }}
-                />
-              </svg>
+            <button
+              type="button"
+              onClick={onComplete}
+              aria-label="Close popup"
+              className="absolute top-3.5 right-3.5 z-10 p-1.5 text-white/90 hover:text-white hover:bg-white/20 rounded-full transition-colors cursor-pointer"
+            >
+              <X className="w-5 h-5" />
+            </button>
+
+            <div className="bg-gradient-to-br from-emerald-500 via-emerald-600 to-green-700 px-6 pt-8 pb-6 text-white">
+              <div className="w-20 h-20 rounded-full bg-white shadow-xl flex items-center justify-center mx-auto mb-4">
+                <CheckCircle2 className="w-11 h-11 text-emerald-600" />
+              </div>
+
+              <h2 className="font-display text-2xl sm:text-3xl font-extrabold tracking-tight">
+                Your Order is Done!
+              </h2>
+              <p className="font-mono text-lg font-bold mt-2 tabular-nums inline-block bg-white/15 px-4 py-1 rounded-full border border-white/25">
+                ₹{amount} Booking Confirmed
+              </p>
             </div>
 
-            <motion.h2
-              initial={{ y: 12, opacity: 0 }}
-              animate={{ y: 0, opacity: 1 }}
-              transition={{ delay: 0.18, duration: 0.25 }}
-              className="font-display text-3xl sm:text-4xl font-extrabold tracking-tight"
-            >
-              Payment Successful
-            </motion.h2>
+            <div className="p-6 space-y-4">
+              <div className="bg-amber-50 border border-amber-200 rounded-2xl px-4 py-3.5 flex items-start gap-3 text-left">
+                <Clock className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+                <div>
+                  <p className="font-display text-sm font-bold text-zinc-900">
+                    Payment in Verification Progress
+                  </p>
+                  <p className="text-xs text-zinc-600 mt-0.5 leading-relaxed">
+                    Your order is done and your payment is in verification progress. It will verify soon.
+                  </p>
+                </div>
+              </div>
 
-            <motion.p
-              initial={{ y: 10, opacity: 0 }}
-              animate={{ y: 0, opacity: 1 }}
-              transition={{ delay: 0.26, duration: 0.25 }}
-              className="font-mono text-2xl font-bold mt-3 tabular-nums bg-white/15 px-4 py-1.5 rounded-full border border-white/25"
-            >
-              ₹{amount} Paid
-            </motion.p>
-
-            <motion.div
-              initial={{ y: 10, opacity: 0 }}
-              animate={{ y: 0, opacity: 1 }}
-              transition={{ delay: 0.34, duration: 0.25 }}
-              className="mt-4 space-y-1 text-emerald-50 text-xs sm:text-sm"
-            >
-              <p className="inline-flex items-center gap-1.5 font-semibold">
-                <ShieldCheck className="w-4 h-4" />
-                <span>Order Verified · Zero Commission</span>
-              </p>
-              {utr && (
-                <p className="font-mono text-xs text-white/90">
-                  UPI Ref / UTR: {utr}
+              <div className="bg-zinc-50 border border-zinc-200 rounded-xl px-4 py-3 text-xs text-zinc-700 space-y-1">
+                {orderId && (
+                  <p className="font-mono">
+                    <span className="text-zinc-500">Order ID:</span>{' '}
+                    <strong className="text-zinc-900">{orderId}</strong>
+                  </p>
+                )}
+                {utr && (
+                  <p className="font-mono">
+                    <span className="text-zinc-500">UPI Ref / UTR:</span>{' '}
+                    <strong className="text-zinc-900">{utr}</strong>
+                  </p>
+                )}
+                <p className="inline-flex items-center gap-1 text-[#0F766E] font-semibold pt-1">
+                  <ShieldCheck className="w-3.5 h-3.5" />
+                  <span>Booking Details Sent to WhatsApp</span>
                 </p>
-              )}
-              {orderId && (
-                <p className="font-mono text-[11px] text-white/80">
-                  Order ID: {orderId}
-                </p>
-              )}
-            </motion.div>
+              </div>
 
-            {/* 3-second countdown bar */}
-            <div className="w-48 h-1.5 bg-white/25 rounded-full overflow-hidden mt-7">
-              <motion.div
-                initial={{ width: '100%' }}
-                animate={{ width: '0%' }}
-                transition={{ duration: 3, ease: 'linear' }}
-                className="h-full bg-white rounded-full"
-              />
+              <button
+                type="button"
+                onClick={onComplete}
+                className="w-full py-3.5 px-5 text-sm font-bold text-white bg-[#0F766E] hover:bg-[#0D5F58] rounded-xl transition-colors cursor-pointer shadow-sm"
+              >
+                OK, Got It
+              </button>
             </div>
           </motion.div>
         </motion.div>
