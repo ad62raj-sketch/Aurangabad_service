@@ -83,7 +83,7 @@ export default function App() {
       const savedCheckout = sessionStorage.getItem('aurangabad_active_checkout_v1');
       if (savedCheckout) {
         const parsed = JSON.parse(savedCheckout) as { checkoutStep?: string };
-        return parsed.checkoutStep === 'payment' || parsed.checkoutStep === 'confirmed';
+        return parsed.checkoutStep === 'confirmed';
       }
     } catch {
       // Ignore storage read errors
@@ -113,7 +113,6 @@ export default function App() {
   const [paymentSuccess, setPaymentSuccess] = useState<{
     visible: boolean;
     amount: number;
-    utr?: string;
     orderId?: string;
   }>({
     visible: false,
@@ -1159,22 +1158,20 @@ export default function App() {
             discountAmount,
           })
         }
-        onPaymentVerified={({ amount, utr, orderId, onOverlayDone }) => {
+        onPaymentVerified={({ amount, orderId, onOverlayDone }) => {
           paymentDoneCallbackRef.current = onOverlayDone;
           setPaymentSuccess({
             visible: true,
             amount,
-            utr,
             orderId,
           });
         }}
       />
 
-      {/* Full-Screen Green Payment Successful Overlay (Auto-dismisses in 3s) */}
+      {/* Full-Screen Green Booking Confirmation Overlay */}
       <PaymentSuccessOverlay
         visible={paymentSuccess.visible}
         amount={paymentSuccess.amount}
-        utr={paymentSuccess.utr}
         orderId={paymentSuccess.orderId}
         onComplete={() => {
           setPaymentSuccess((prev) => ({ ...prev, visible: false }));

@@ -170,23 +170,12 @@ export function buildWhatsAppMessage(
   );
 
   if (payment) {
-    lines.push('', '*Payment Details:*');
-    if (payment.method === 'upi') {
-      lines.push(
-        'Payment Method: Online UPI (0% Fee)',
-        payment.status === 'verification_in_progress'
-          ? 'Payment Status: VERIFICATION IN PROGRESS (Paid via UPI)'
-          : 'Payment Status: VERIFIED & PAID',
-        ...(payment.upiApp ? [`UPI App: ${payment.upiApp}`] : []),
-        ...(payment.utr ? [`UPI Ref / UTR: ${payment.utr}`] : []),
-        `Amount Paid: Rs.${payment.amount}`,
-      );
-    } else {
-      lines.push(
-        'Payment Method: Cash on Service (Pay After Work)',
-        `Amount Payable on Visit: Rs.${payment.amount}`,
-      );
-    }
+    lines.push(
+      '',
+      '*Payment Details:*',
+      'Payment Method: Cash on Service (Pay After Work Done)',
+      `Amount Payable on Visit: Rs.${payment.amount}`,
+    );
   }
 
   return lines.join('\n');
@@ -220,36 +209,4 @@ export function buildWhatsAppUrl(whatsappNumber: string, message: string): strin
   const digits = whatsappNumber.replace(/\D/g, '');
   const fullNumber = digits.length === 10 ? `91${digits}` : digits || '919661912470';
   return `https://wa.me/${fullNumber}?text=${encodeURIComponent(message)}`;
-}
-
-export function buildUpiPaymentUri(params: {
-  upiId: string;
-  merchantName: string;
-  amount: number;
-  note: string;
-}): string {
-  const pa = params.upiId.trim() || 'ad62raj@okicici';
-  const pn = params.merchantName.trim() || 'Aurangabad Service';
-  const am = Math.max(1, Number(params.amount) || 0).toFixed(2);
-  const tn = params.note.trim().slice(0, 50) || 'Aurangabad Service Booking';
-  return `upi://pay?pa=${encodeURIComponent(pa)}&pn=${encodeURIComponent(pn)}&am=${am}&cu=INR&tn=${encodeURIComponent(tn)}`;
-}
-
-export function getAndroidUpiAppPackage(appName: string): string | null {
-  switch (appName) {
-    case 'Google Pay':
-      return 'com.google.android.apps.nbu.paisa.user';
-    case 'PhonePe':
-      return 'com.phonepe.app';
-    case 'Paytm':
-      return 'net.one97.paytm';
-    default:
-      return null;
-  }
-}
-
-export function getAndroidUpiAppLaunchIntent(appName: string): string | null {
-  const pkg = getAndroidUpiAppPackage(appName);
-  if (!pkg) return null;
-  return `intent://#Intent;action=android.intent.action.MAIN;category=android.intent.category.LAUNCHER;package=${pkg};end`;
 }

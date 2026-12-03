@@ -330,17 +330,6 @@ export function AdminPanel({
   };
 
   // --- Settings Save ---
-  const handleUpiQrUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    try {
-      const dataUrl = await resizeImageFileToDataUrl(file);
-      setSettingsDraft((prev) => ({ ...prev, upiQrImage: dataUrl }));
-    } catch (err) {
-      notify('error', err instanceof Error ? err.message : 'QR image upload failed.');
-    }
-  };
-
   const handleSaveSettings = async (e: React.FormEvent) => {
     e.preventDefault();
     await ensureInitializedThenRun(
@@ -404,8 +393,8 @@ export function AdminPanel({
                 { id: 'services', label: `Services (${storeData.services.length})` },
                 { id: 'posters', label: `Banner Posters (${storeData.posters.length})` },
                 { id: 'coupons', label: `Coupons (${storeData.coupons.length})` },
-                { id: 'orders', label: 'Payments & Orders' },
-                { id: 'settings', label: 'Store & UPI Settings' },
+                { id: 'orders', label: 'Orders & Bookings' },
+                { id: 'settings', label: 'Store Settings' },
               ] as const
             ).map((tab) => (
               <button
@@ -1138,10 +1127,10 @@ export function AdminPanel({
             <div className="space-y-4">
               <div>
                 <h3 className="font-display text-sm font-bold text-zinc-900">
-                  Recent Bookings &amp; UPI Payment Verifications
+                  Recent Bookings &amp; Orders
                 </h3>
                 <p className="text-xs text-zinc-500 mt-0.5">
-                  Verify customer Cash &amp; zero-commission UPI UTR transactions here.
+                  View customer Cash on Service bookings placed from your website.
                 </p>
               </div>
 
@@ -1151,7 +1140,7 @@ export function AdminPanel({
                 </div>
               ) : bookings.length === 0 ? (
                 <div className="border border-zinc-200 rounded-xl p-8 text-center text-sm text-zinc-500">
-                  No verified online or cash bookings recorded yet on this server.
+                  No bookings recorded yet on this server.
                 </div>
               ) : (
                 <div className="divide-y divide-zinc-200 border border-zinc-200 rounded-xl overflow-hidden">
@@ -1223,10 +1212,10 @@ export function AdminPanel({
             <form onSubmit={handleSaveSettings} className="max-w-lg space-y-5">
               <div>
                 <h3 className="font-display text-sm font-bold text-zinc-900">
-                  Booking, Visiting Charge &amp; Zero-Commission UPI Settings
+                  Booking &amp; Visiting Charge Settings
                 </h3>
                 <p className="text-xs text-zinc-500 mt-0.5">
-                  Configure your WhatsApp desk, visiting fees, and direct UPI scanner/ID.
+                  Configure your WhatsApp booking receiver number and standard technician visiting charges.
                 </p>
               </div>
 
@@ -1277,75 +1266,6 @@ export function AdminPanel({
                   Charge single visiting fee per booking order (recommended when customers book multiple tasks together)
                 </span>
               </label>
-
-              <div className="pt-4 border-t border-zinc-200 space-y-4">
-                <h4 className="font-display text-sm font-bold text-zinc-900">
-                  Direct UPI Payment Details (0% Commission)
-                </h4>
-
-                <div>
-                  <label className="block text-xs font-medium text-zinc-700 mb-1">
-                    UPI ID
-                  </label>
-                  <input
-                    type="text"
-                    maxLength={100}
-                    value={settingsDraft.upiId || ''}
-                    onChange={(e) =>
-                      setSettingsDraft({ ...settingsDraft, upiId: e.target.value })
-                    }
-                    placeholder="ad62raj@okicici"
-                    className="w-full px-3.5 py-2.5 text-sm font-mono border border-zinc-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F766E]"
-                  />
-                  <p className="text-[11px] text-zinc-500 mt-1.5 leading-relaxed">
-                    Note: Google Pay blocks direct website payment links to personal UPI IDs (like @okicici) and asks users to pay via Mobile Number, UPI ID, or QR Code. To allow direct 1-tap Google Pay links at 0% fee, enter a Google Pay for Business / PhonePe Business / Paytm Business Merchant UPI ID here.
-                  </p>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-medium text-zinc-700 mb-1">
-                    UPI Account / Phone Number
-                  </label>
-                  <input
-                    type="tel"
-                    maxLength={20}
-                    value={settingsDraft.upiAccountNumber || ''}
-                    onChange={(e) =>
-                      setSettingsDraft({ ...settingsDraft, upiAccountNumber: e.target.value })
-                    }
-                    placeholder="9661912470"
-                    className="w-full px-3.5 py-2.5 text-sm font-mono border border-zinc-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F766E]"
-                  />
-                </div>
-
-                <div className="space-y-2">
-                  <label className="block text-xs font-medium text-zinc-700">
-                    UPI QR Scanner Image
-                  </label>
-                  <div className="flex items-center gap-4">
-                    <div className="w-24 h-24 rounded-xl overflow-hidden bg-zinc-900 border border-zinc-200 p-1 shrink-0">
-                      <img
-                        src={
-                          settingsDraft.upiQrImage ||
-                          '/assets/aistudio/Screenshot_2026_1202_022246_22248bbc.png'
-                        }
-                        alt="UPI QR Preview"
-                        className="w-full h-full object-contain rounded-lg bg-white"
-                      />
-                    </div>
-                    <label className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold text-zinc-800 bg-zinc-100 hover:bg-zinc-200 rounded-lg cursor-pointer">
-                      <ImagePlus className="w-4 h-4" />
-                      <span>Upload New QR Scanner</span>
-                      <input
-                        type="file"
-                        accept="image/*"
-                        onChange={handleUpiQrUpload}
-                        className="hidden"
-                      />
-                    </label>
-                  </div>
-                </div>
-              </div>
 
               <button
                 type="submit"
