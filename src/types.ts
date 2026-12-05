@@ -22,8 +22,30 @@ export interface PosterItem {
   title: string;
   subtitle: string;
   ctaLabel: string;
+  badgeText?: string;
   categoryFilter: string;
   image: string;
+  active: boolean;
+}
+
+export interface SpotlightItem {
+  id: string;
+  title: string;
+  subtitle: string;
+  ctaLabel: string;
+  badgeText: string;
+  categoryFilter: string;
+  image: string;
+  active: boolean;
+}
+
+export interface CategoryTileItem {
+  id: string;
+  name: string;
+  subtitle: string;
+  badge: string;
+  image: string;
+  sortOrder: number;
   active: boolean;
 }
 
@@ -48,6 +70,8 @@ export interface StoreSettings {
 export interface StoreData {
   services: ServiceItem[];
   posters: PosterItem[];
+  spotlights: SpotlightItem[];
+  categories: CategoryTileItem[];
   coupons: CouponItem[];
   settings: StoreSettings;
 }

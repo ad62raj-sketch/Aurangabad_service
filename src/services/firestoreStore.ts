@@ -11,10 +11,12 @@ import {
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../firebase.ts';
 import type {
+  CategoryTileItem,
   CouponItem,
   PosterItem,
   PriceListItem,
   ServiceItem,
+  SpotlightItem,
   StoreData,
   StoreSettings,
 } from '../types.ts';
@@ -57,10 +59,38 @@ function buildPosterPayload(poster: PosterItem) {
     id,
     title: poster.title.trim().slice(0, 120) || 'Special Offer',
     subtitle: poster.subtitle.trim().slice(0, 300),
-    ctaLabel: (poster.ctaLabel || 'Book Offer').trim().slice(0, 60),
+    ctaLabel: (poster.ctaLabel || 'Book now').trim().slice(0, 60),
+    badgeText: (poster.badgeText || '').trim().slice(0, 40),
     categoryFilter: (poster.categoryFilter || 'All').trim().slice(0, 60),
     image: (poster.image || '').slice(0, 300000),
     active: Boolean(poster.active),
+  };
+}
+
+function buildSpotlightPayload(spotlight: SpotlightItem) {
+  const id = sanitizeId(spotlight.id, 'spotlight');
+  return {
+    id,
+    title: spotlight.title.trim().slice(0, 120) || 'Spotlight Offer',
+    subtitle: spotlight.subtitle.trim().slice(0, 300),
+    ctaLabel: (spotlight.ctaLabel || 'Book now').trim().slice(0, 60),
+    badgeText: (spotlight.badgeText || '').trim().slice(0, 40),
+    categoryFilter: (spotlight.categoryFilter || 'All').trim().slice(0, 60),
+    image: (spotlight.image || '').slice(0, 300000),
+    active: Boolean(spotlight.active),
+  };
+}
+
+function buildCategoryTilePayload(category: CategoryTileItem) {
+  const id = sanitizeId(category.id, 'cat');
+  return {
+    id,
+    name: category.name.trim().slice(0, 60) || 'Home Service',
+    subtitle: (category.subtitle || '').trim().slice(0, 120),
+    badge: (category.badge || '').trim().slice(0, 30),
+    image: (category.image || '').slice(0, 300000),
+    sortOrder: Math.min(1000, Math.max(0, Number(category.sortOrder) || 0)),
+    active: Boolean(category.active),
   };
 }
 
@@ -102,6 +132,8 @@ export interface StoreListenersResult {
 export function subscribeToStoreData(callbacks: {
   onServices: (services: ServiceItem[], emptyInDb: boolean) => void;
   onPosters: (posters: PosterItem[], emptyInDb: boolean) => void;
+  onSpotlights: (spotlights: SpotlightItem[], emptyInDb: boolean) => void;
+  onCategories: (categories: CategoryTileItem[], emptyInDb: boolean) => void;
   onCoupons: (coupons: CouponItem[], emptyInDb: boolean) => void;
   onSettings: (settings: StoreSettings | null) => void;
   onError: (err: Error) => void;
@@ -130,6 +162,38 @@ export function subscribeToStoreData(callbacks: {
     (error) => {
       try {
         handleFirestoreError(error, OperationType.LIST, 'posters');
+      } catch (e) {
+        callbacks.onError(e instanceof Error ? e : new Error(String(e)));
+      }
+    },
+  );
+
+  const unsubSpotlights = onSnapshot(
+    collection(db, 'spotlights'),
+    (snapshot) => {
+      const list: SpotlightItem[] = snapshot.docs.map((d) => d.data() as SpotlightItem);
+      callbacks.onSpotlights(list, snapshot.empty);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, 'spotlights');
+      } catch (e) {
+        callbacks.onError(e instanceof Error ? e : new Error(String(e)));
+      }
+    },
+  );
+
+  const unsubCategories = onSnapshot(
+    collection(db, 'categories'),
+    (snapshot) => {
+      const list: CategoryTileItem[] = snapshot.docs
+        .map((d) => d.data() as CategoryTileItem)
+        .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0));
+      callbacks.onCategories(list, snapshot.empty);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, 'categories');
       } catch (e) {
         callbacks.onError(e instanceof Error ? e : new Error(String(e)));
       }
@@ -173,6 +237,8 @@ export function subscribeToStoreData(callbacks: {
     unsubscribe: () => {
       unsubServices();
       unsubPosters();
+      unsubSpotlights();
+      unsubCategories();
       unsubCoupons();
       unsubSettings();
     },
@@ -261,6 +327,91 @@ export async function deletePosterInDb(posterId: string): Promise<void> {
   }
 }
 
+export async function upsertSpotlightInDb(spotlight: SpotlightItem, isNew: boolean): Promise<void> {
+  const payload = buildSpotlightPayload(spotlight);
+  const ref = doc(db, 'spotlights', payload.id);
+  const path = `spotlights/${payload.id}`;
+  try {
+    if (isNew) {
+      await setDoc(ref, {
+        ...payload,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      const snap = await getDoc(ref);
+      if (!snap.exists()) {
+        await setDoc(ref, {
+          ...payload,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        const { id: _ignoreId, ...updatable } = payload;
+        await updateDoc(ref, {
+          ...updatable,
+          updatedAt: serverTimestamp(),
+        });
+      }
+    }
+  } catch (error) {
+    handleFirestoreError(error, isNew ? OperationType.CREATE : OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteSpotlightInDb(spotlightId: string): Promise<void> {
+  const path = `spotlights/${spotlightId}`;
+  try {
+    await deleteDoc(doc(db, 'spotlights', spotlightId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function upsertCategoryTileInDb(
+  category: CategoryTileItem,
+  isNew: boolean,
+): Promise<void> {
+  const payload = buildCategoryTilePayload(category);
+  const ref = doc(db, 'categories', payload.id);
+  const path = `categories/${payload.id}`;
+  try {
+    if (isNew) {
+      await setDoc(ref, {
+        ...payload,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      const snap = await getDoc(ref);
+      if (!snap.exists()) {
+        await setDoc(ref, {
+          ...payload,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        const { id: _ignoreId, ...updatable } = payload;
+        await updateDoc(ref, {
+          ...updatable,
+          updatedAt: serverTimestamp(),
+        });
+      }
+    }
+  } catch (error) {
+    handleFirestoreError(error, isNew ? OperationType.CREATE : OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteCategoryTileInDb(categoryId: string): Promise<void> {
+  const path = `categories/${categoryId}`;
+  try {
+    await deleteDoc(doc(db, 'categories', categoryId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
 export async function upsertCouponInDb(coupon: CouponItem, isNew: boolean): Promise<void> {
   const payload = buildCouponPayload(coupon);
   const ref = doc(db, 'coupons', payload.id);
@@ -338,6 +489,34 @@ export async function seedInitialStoreToDb(data: StoreData): Promise<void> {
     for (const poster of data.posters) {
       const payload = buildPosterPayload(poster);
       const ref = doc(db, 'posters', payload.id);
+      const snap = await getDoc(ref);
+      if (!snap.exists()) {
+        batch.set(ref, {
+          ...payload,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        hasWrites = true;
+      }
+    }
+
+    for (const spotlight of data.spotlights) {
+      const payload = buildSpotlightPayload(spotlight);
+      const ref = doc(db, 'spotlights', payload.id);
+      const snap = await getDoc(ref);
+      if (!snap.exists()) {
+        batch.set(ref, {
+          ...payload,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        hasWrites = true;
+      }
+    }
+
+    for (const cat of data.categories) {
+      const payload = buildCategoryTilePayload(cat);
+      const ref = doc(db, 'categories', payload.id);
       const snap = await getDoc(ref);
       if (!snap.exists()) {
         batch.set(ref, {

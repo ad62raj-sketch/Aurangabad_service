@@ -60,7 +60,7 @@ service cloud.firestore {
           'image', 'active', 'createdAt', 'updatedAt'
         ]) &&
         data.keys().hasOnly([
-          'id', 'title', 'subtitle', 'ctaLabel', 'categoryFilter',
+          'id', 'title', 'subtitle', 'ctaLabel', 'badgeText', 'categoryFilter',
           'image', 'active', 'createdAt', 'updatedAt'
         ]) &&
         data.id == posterId &&
@@ -68,8 +68,52 @@ service cloud.firestore {
         data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
         data.subtitle is string && data.subtitle.size() <= 300 &&
         data.ctaLabel is string && data.ctaLabel.size() <= 60 &&
+        (!('badgeText' in data) || (data.badgeText is string && data.badgeText.size() <= 40)) &&
         data.categoryFilter is string && data.categoryFilter.size() <= 60 &&
         data.image is string && data.image.size() <= 300000 &&
+        data.active is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSpotlight(data, spotlightId) {
+      return data.keys().hasAll([
+          'id', 'title', 'subtitle', 'ctaLabel', 'badgeText', 'categoryFilter',
+          'image', 'active', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'title', 'subtitle', 'ctaLabel', 'badgeText', 'categoryFilter',
+          'image', 'active', 'createdAt', 'updatedAt'
+        ]) &&
+        data.id == spotlightId &&
+        isValidId(data.id) &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+        data.subtitle is string && data.subtitle.size() <= 300 &&
+        data.ctaLabel is string && data.ctaLabel.size() <= 60 &&
+        data.badgeText is string && data.badgeText.size() <= 40 &&
+        data.categoryFilter is string && data.categoryFilter.size() <= 60 &&
+        data.image is string && data.image.size() <= 300000 &&
+        data.active is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidCategoryTile(data, categoryId) {
+      return data.keys().hasAll([
+          'id', 'name', 'subtitle', 'badge', 'image',
+          'sortOrder', 'active', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'name', 'subtitle', 'badge', 'image',
+          'sortOrder', 'active', 'createdAt', 'updatedAt'
+        ]) &&
+        data.id == categoryId &&
+        isValidId(data.id) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 60 &&
+        data.subtitle is string && data.subtitle.size() <= 120 &&
+        data.badge is string && data.badge.size() <= 30 &&
+        data.image is string && data.image.size() <= 300000 &&
+        data.sortOrder is number && data.sortOrder >= 0 && data.sortOrder <= 1000 &&
         data.active is bool &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
@@ -150,7 +194,7 @@ service cloud.firestore {
       allow delete: if isValidId(serviceId);
     }
 
-    // Floating promotional posters (schema & timestamp enforced)
+    // Promotional Offer Posters (schema & timestamp enforced)
     match /posters/{posterId} {
       allow get: if isValidId(posterId);
       allow list: if true;
@@ -164,10 +208,49 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
         incoming().diff(existing()).affectedKeys().hasOnly([
-          'title', 'subtitle', 'ctaLabel', 'categoryFilter',
+          'title', 'subtitle', 'ctaLabel', 'badgeText', 'categoryFilter',
           'image', 'active', 'updatedAt'
         ]);
       allow delete: if isValidId(posterId);
+    }
+
+    // In the Spotlight horizontal slider cards (schema & timestamp enforced)
+    match /spotlights/{spotlightId} {
+      allow get: if isValidId(spotlightId);
+      allow list: if true;
+      allow create: if isValidId(spotlightId) &&
+        isValidSpotlight(incoming(), spotlightId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(spotlightId) &&
+        isValidSpotlight(incoming(), spotlightId) &&
+        incoming().id == existing().id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'subtitle', 'ctaLabel', 'badgeText', 'categoryFilter',
+          'image', 'active', 'updatedAt'
+        ]);
+      allow delete: if isValidId(spotlightId);
+    }
+
+    // Storefront category tiles (schema & timestamp enforced)
+    match /categories/{categoryId} {
+      allow get: if isValidId(categoryId);
+      allow list: if true;
+      allow create: if isValidId(categoryId) &&
+        isValidCategoryTile(incoming(), categoryId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(categoryId) &&
+        isValidCategoryTile(incoming(), categoryId) &&
+        incoming().id == existing().id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'subtitle', 'badge', 'image', 'sortOrder', 'active', 'updatedAt'
+        ]);
+      allow delete: if isValidId(categoryId);
     }
 
     // Promotional discount coupons (schema & timestamp enforced)

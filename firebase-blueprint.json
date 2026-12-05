@@ -93,6 +93,10 @@
           "type": "string",
           "maxLength": 60
         },
+        "badgeText": {
+          "type": "string",
+          "maxLength": 40
+        },
         "categoryFilter": {
           "type": "string",
           "maxLength": 60
@@ -236,6 +240,122 @@
         "amount",
         "createdAt"
       ]
+    },
+    "CategoryTile": {
+      "title": "CategoryTile",
+      "description": "Home service category tile displayed in the storefront grid with custom uploaded icon/photo and optional badge.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "subtitle": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "badge": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "image": {
+          "type": "string",
+          "maxLength": 300000
+        },
+        "sortOrder": {
+          "type": "number"
+        },
+        "active": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "subtitle",
+        "badge",
+        "image",
+        "sortOrder",
+        "active",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Spotlight": {
+      "title": "Spotlight",
+      "description": "In the Spotlight horizontal peeking promotional card controlled from the Admin Panel.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "subtitle": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "ctaLabel": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "badgeText": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "categoryFilter": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "image": {
+          "type": "string",
+          "maxLength": 300000
+        },
+        "active": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "subtitle",
+        "ctaLabel",
+        "badgeText",
+        "categoryFilter",
+        "image",
+        "active",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -245,7 +365,15 @@
     },
     "/posters/{posterId}": {
       "schema": { "$ref": "#/entities/Poster" },
-      "description": "Publicly readable promotional floating posters with schema-enforced writes."
+      "description": "Publicly readable promotional Offer Poster banners with schema-enforced writes."
+    },
+    "/spotlights/{spotlightId}": {
+      "schema": { "$ref": "#/entities/Spotlight" },
+      "description": "Publicly readable In the Spotlight horizontal slider cards with schema-enforced writes."
+    },
+    "/categories/{categoryId}": {
+      "schema": { "$ref": "#/entities/CategoryTile" },
+      "description": "Publicly readable service category grid tiles with custom Admin-uploaded images and badges."
     },
     "/coupons/{couponId}": {
       "schema": { "$ref": "#/entities/Coupon" },
@@ -253,7 +381,7 @@
     },
     "/settings/{settingId}": {
       "schema": { "$ref": "#/entities/StoreSettings" },
-      "description": "Storefront WhatsApp, visiting charge, and UPI settings document (/settings/store)."
+      "description": "Storefront WhatsApp and visiting charge settings document (/settings/store)."
     },
     "/upi_claims/{utr}": {
       "schema": { "$ref": "#/entities/UpiClaim" },

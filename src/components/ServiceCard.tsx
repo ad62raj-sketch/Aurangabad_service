@@ -25,7 +25,11 @@ export function ServiceCard({
 
   return (
     <article className="group h-full bg-white border border-zinc-200 rounded-xl overflow-hidden flex flex-col transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md">
-      <div className="relative aspect-[4/3] bg-zinc-100 overflow-hidden">
+      <button
+        type="button"
+        onClick={() => onViewDetails(service)}
+        className="relative aspect-[4/3] bg-zinc-100 overflow-hidden w-full text-left cursor-pointer block"
+      >
         <ResilientImage
           src={service.image}
           alt={service.name}
@@ -37,7 +41,7 @@ export function ServiceCard({
             {discountPercent}% OFF
           </div>
         )}
-      </div>
+      </button>
 
       <div className="p-3 sm:p-5 flex-1 flex flex-col">
         <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] sm:text-xs text-zinc-500 font-medium mb-1">
@@ -54,9 +58,15 @@ export function ServiceCard({
           )}
         </div>
 
-        <h3 className="font-display text-sm sm:text-base font-semibold text-zinc-900 leading-snug mb-1 line-clamp-2">
-          {service.name}
-        </h3>
+        <button
+          type="button"
+          onClick={() => onViewDetails(service)}
+          className="text-left cursor-pointer"
+        >
+          <h3 className="font-display text-sm sm:text-base font-semibold text-zinc-900 leading-snug mb-1 line-clamp-2 group-hover:text-[#0F766E] transition-colors">
+            {service.name}
+          </h3>
+        </button>
 
         <p className="text-xs sm:text-sm text-zinc-600 line-clamp-2 leading-relaxed mb-3 sm:mb-4">
           {service.description}

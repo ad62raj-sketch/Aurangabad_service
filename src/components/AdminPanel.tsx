@@ -13,21 +13,27 @@ import {
   X,
 } from 'lucide-react';
 import {
+  deleteCategoryTileInDb,
   deleteCouponInDb,
   deletePosterInDb,
   deleteServiceInDb,
+  deleteSpotlightInDb,
   saveSettingsInDb,
   seedInitialStoreToDb,
+  upsertCategoryTileInDb,
   upsertCouponInDb,
   upsertPosterInDb,
   upsertServiceInDb,
+  upsertSpotlightInDb,
 } from '../services/firestoreStore.ts';
 import type {
   BookingOrderRecord,
+  CategoryTileItem,
   CouponItem,
   PosterItem,
   PriceListItem,
   ServiceItem,
+  SpotlightItem,
   StoreData,
 } from '../types.ts';
 import { resizeImageFileToDataUrl } from '../utils/imageUpload.ts';
@@ -41,9 +47,16 @@ interface AdminPanelProps {
   onLock: () => void;
 }
 
-type AdminTab = 'services' | 'posters' | 'coupons' | 'orders' | 'settings';
+type AdminTab =
+  | 'services'
+  | 'categories'
+  | 'posters'
+  | 'spotlights'
+  | 'coupons'
+  | 'orders'
+  | 'settings';
 
-const DEFAULT_CATEGORIES = ['Plumbing', 'Electric', 'Cleaning'];
+const DEFAULT_CATEGORIES = ['Plumbing', 'Electric', 'Cleaning', 'AC & Appliance'];
 
 function createEmptyService(defaultVisitCharge: number): ServiceItem {
   return {
@@ -65,9 +78,35 @@ function createEmptyPoster(): PosterItem {
     id: `poster-${Date.now()}`,
     title: '',
     subtitle: '',
-    ctaLabel: 'Book Offer',
+    ctaLabel: 'Explore Offers',
+    badgeText: 'Limited Offer',
     categoryFilter: 'All',
     image: '/src/assets/images/poster_home_offer_1795698576892.jpg',
+    active: true,
+  };
+}
+
+function createEmptySpotlight(): SpotlightItem {
+  return {
+    id: `spotlight-${Date.now()}`,
+    title: '',
+    subtitle: '',
+    ctaLabel: 'Book now',
+    badgeText: 'Up to ₹200 off',
+    categoryFilter: 'All',
+    image: '/src/assets/images/spotlight_technician_offer_1796437792801.jpg',
+    active: true,
+  };
+}
+
+function createEmptyCategoryTile(nextOrder: number): CategoryTileItem {
+  return {
+    id: `cat-${Date.now()}`,
+    name: '',
+    subtitle: '',
+    badge: '45 mins',
+    image: '/src/assets/images/cat_plumbing_tools_1796437789340.jpg',
+    sortOrder: nextOrder,
     active: true,
   };
 }
@@ -92,8 +131,14 @@ export function AdminPanel({
   const [editingService, setEditingService] = useState<ServiceItem | null>(null);
   const [isNewService, setIsNewService] = useState(false);
 
+  const [editingCategory, setEditingCategory] = useState<CategoryTileItem | null>(null);
+  const [isNewCategory, setIsNewCategory] = useState(false);
+
   const [editingPoster, setEditingPoster] = useState<PosterItem | null>(null);
   const [isNewPoster, setIsNewPoster] = useState(false);
+
+  const [editingSpotlight, setEditingSpotlight] = useState<SpotlightItem | null>(null);
+  const [isNewSpotlight, setIsNewSpotlight] = useState(false);
 
   const [editingCoupon, setEditingCoupon] = useState<CouponItem | null>(null);
   const [isNewCoupon, setIsNewCoupon] = useState(false);
@@ -236,7 +281,60 @@ export function AdminPanel({
     );
   };
 
-  // --- Poster Form Handlers ---
+  // --- Category Tile Form Handlers ---
+  const handleCategoryImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file || !editingCategory) return;
+    try {
+      const dataUrl = await resizeImageFileToDataUrl(file);
+      setEditingCategory({ ...editingCategory, image: dataUrl });
+    } catch (err) {
+      notify('error', err instanceof Error ? err.message : 'Category image upload failed.');
+    }
+  };
+
+  const handleSaveCategoryForm = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingCategory) return;
+    if (!editingCategory.name.trim()) {
+      notify('error', 'Category name is required.');
+      return;
+    }
+
+    const cleanedCategory: CategoryTileItem = {
+      ...editingCategory,
+      name: editingCategory.name.trim(),
+      subtitle: editingCategory.subtitle.trim(),
+      badge: editingCategory.badge.trim(),
+      sortOrder: Math.max(0, Number(editingCategory.sortOrder) || 0),
+    };
+
+    const ok = await ensureInitializedThenRun(
+      () => upsertCategoryTileInDb(cleanedCategory, isNewCategory),
+      isNewCategory ? 'Category tile added to Firestore.' : 'Category tile updated in Firestore.',
+    );
+
+    if (ok) {
+      setEditingCategory(null);
+      setIsNewCategory(false);
+    }
+  };
+
+  const handleToggleCategoryActive = async (category: CategoryTileItem) => {
+    await ensureInitializedThenRun(
+      () => upsertCategoryTileInDb({ ...category, active: !category.active }, false),
+      'Category visibility updated live.',
+    );
+  };
+
+  const handleDeleteCategory = async (categoryId: string) => {
+    await ensureInitializedThenRun(
+      () => deleteCategoryTileInDb(categoryId),
+      'Category tile deleted from Firestore.',
+    );
+  };
+
+  // --- Offer Poster Handlers (/posters) ---
   const handlePosterImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file || !editingPoster) return;
@@ -244,7 +342,7 @@ export function AdminPanel({
       const dataUrl = await resizeImageFileToDataUrl(file);
       setEditingPoster({ ...editingPoster, image: dataUrl });
     } catch (err) {
-      notify('error', err instanceof Error ? err.message : 'Poster image upload failed.');
+      notify('error', err instanceof Error ? err.message : 'Offer poster image upload failed.');
     }
   };
 
@@ -252,7 +350,7 @@ export function AdminPanel({
     e.preventDefault();
     if (!editingPoster) return;
     if (!editingPoster.title.trim()) {
-      notify('error', 'Poster title is required.');
+      notify('error', 'Offer poster title is required.');
       return;
     }
 
@@ -260,12 +358,13 @@ export function AdminPanel({
       ...editingPoster,
       title: editingPoster.title.trim(),
       subtitle: editingPoster.subtitle.trim(),
-      ctaLabel: editingPoster.ctaLabel.trim() || 'Book Offer',
+      ctaLabel: editingPoster.ctaLabel.trim() || 'Book now',
+      badgeText: (editingPoster.badgeText || '').trim(),
     };
 
     const ok = await ensureInitializedThenRun(
       () => upsertPosterInDb(cleanedPoster, isNewPoster),
-      isNewPoster ? 'Poster added to Firestore.' : 'Poster updated in Firestore.',
+      isNewPoster ? 'Offer poster added to Firestore.' : 'Offer poster updated in Firestore.',
     );
 
     if (ok) {
@@ -277,14 +376,67 @@ export function AdminPanel({
   const handleTogglePosterActive = async (poster: PosterItem) => {
     await ensureInitializedThenRun(
       () => upsertPosterInDb({ ...poster, active: !poster.active }, false),
-      'Poster visibility updated live.',
+      'Offer poster visibility updated live.',
     );
   };
 
   const handleDeletePoster = async (posterId: string) => {
     await ensureInitializedThenRun(
       () => deletePosterInDb(posterId),
-      'Poster deleted from Firestore.',
+      'Offer poster deleted from Firestore.',
+    );
+  };
+
+  // --- In the Spotlight Slide Handlers (/spotlights) ---
+  const handleSpotlightImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file || !editingSpotlight) return;
+    try {
+      const dataUrl = await resizeImageFileToDataUrl(file);
+      setEditingSpotlight({ ...editingSpotlight, image: dataUrl });
+    } catch (err) {
+      notify('error', err instanceof Error ? err.message : 'Spotlight image upload failed.');
+    }
+  };
+
+  const handleSaveSpotlightForm = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingSpotlight) return;
+    if (!editingSpotlight.title.trim()) {
+      notify('error', 'Spotlight title is required.');
+      return;
+    }
+
+    const cleanedSpotlight: SpotlightItem = {
+      ...editingSpotlight,
+      title: editingSpotlight.title.trim(),
+      subtitle: editingSpotlight.subtitle.trim(),
+      ctaLabel: editingSpotlight.ctaLabel.trim() || 'Book now',
+      badgeText: (editingSpotlight.badgeText || '').trim(),
+    };
+
+    const ok = await ensureInitializedThenRun(
+      () => upsertSpotlightInDb(cleanedSpotlight, isNewSpotlight),
+      isNewSpotlight ? 'Spotlight card added to Firestore.' : 'Spotlight card updated in Firestore.',
+    );
+
+    if (ok) {
+      setEditingSpotlight(null);
+      setIsNewSpotlight(false);
+    }
+  };
+
+  const handleToggleSpotlightActive = async (item: SpotlightItem) => {
+    await ensureInitializedThenRun(
+      () => upsertSpotlightInDb({ ...item, active: !item.active }, false),
+      'Spotlight visibility updated live.',
+    );
+  };
+
+  const handleDeleteSpotlight = async (spotlightId: string) => {
+    await ensureInitializedThenRun(
+      () => deleteSpotlightInDb(spotlightId),
+      'Spotlight card deleted from Firestore.',
     );
   };
 
@@ -391,7 +543,9 @@ export function AdminPanel({
             {(
               [
                 { id: 'services', label: `Services (${storeData.services.length})` },
-                { id: 'posters', label: `Banner Posters (${storeData.posters.length})` },
+                { id: 'categories', label: `Category Tiles (${storeData.categories.length})` },
+                { id: 'posters', label: `Offer Posters (${storeData.posters.length})` },
+                { id: 'spotlights', label: `In the Spotlight (${storeData.spotlights.length})` },
                 { id: 'coupons', label: `Coupons (${storeData.coupons.length})` },
                 { id: 'orders', label: 'Orders & Bookings' },
                 { id: 'settings', label: 'Store Settings' },
@@ -403,7 +557,9 @@ export function AdminPanel({
                 onClick={() => {
                   setActiveTab(tab.id);
                   setEditingService(null);
+                  setEditingCategory(null);
                   setEditingPoster(null);
+                  setEditingSpotlight(null);
                   setEditingCoupon(null);
                 }}
                 className={`px-4 py-2.5 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap cursor-pointer ${
@@ -725,16 +881,264 @@ export function AdminPanel({
             </form>
           )}
 
-          {/* FLOATING POSTERS TAB */}
-          {activeTab === 'posters' && !editingPoster && (
+          {/* CATEGORY TILES TAB */}
+          {activeTab === 'categories' && !editingCategory && (
             <div className="space-y-4">
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-4">
                 <div>
                   <h3 className="font-display text-sm font-bold text-zinc-900">
-                    Floating Screen Posters
+                    Home Category Tiles &amp; Images
                   </h3>
                   <p className="text-xs text-zinc-500">
-                    Active posters appear as a floating promotional banner on your storefront
+                    Upload tile icons/photos and badges shown in the storefront category grid
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsNewCategory(true);
+                    setEditingCategory(createEmptyCategoryTile(storeData.categories.length + 1));
+                  }}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#0F766E] hover:bg-[#0D5F58] rounded-lg cursor-pointer shrink-0"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>Add Category Tile</span>
+                </button>
+              </div>
+
+              {storeData.categories.length === 0 ? (
+                <div className="border border-zinc-200 rounded-xl p-8 text-center text-sm text-zinc-500">
+                  No category tiles configured yet. Click Add Category Tile to create one.
+                </div>
+              ) : (
+                <div className="divide-y divide-zinc-200 border border-zinc-200 rounded-xl overflow-hidden">
+                  {storeData.categories.map((cat) => (
+                    <div
+                      key={cat.id}
+                      className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white"
+                    >
+                      <div className="flex items-center gap-3.5 min-w-0">
+                        <div className="w-16 h-12 rounded-lg overflow-hidden bg-[#F4F5F7] border border-zinc-200 p-1 shrink-0">
+                          <ResilientImage
+                            src={cat.image}
+                            alt={cat.name}
+                            className="w-full h-full object-contain rounded"
+                          />
+                        </div>
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2">
+                            <h4 className="text-sm font-semibold text-zinc-900 truncate">
+                              {cat.name}
+                            </h4>
+                            {cat.badge && (
+                              <span className="px-2 py-0.5 text-[10px] font-bold rounded bg-emerald-50 text-[#0F766E] border border-emerald-200">
+                                {cat.badge}
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-xs text-zinc-500 truncate mt-0.5">
+                            Order #{cat.sortOrder} · {cat.subtitle || 'Opens services in this category'}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          disabled={saving}
+                          onClick={() => handleToggleCategoryActive(cat)}
+                          className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg cursor-pointer ${
+                            cat.active
+                              ? 'bg-emerald-50 text-[#0F766E]'
+                              : 'bg-zinc-100 text-zinc-600'
+                          }`}
+                        >
+                          {cat.active ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
+                          <span>{cat.active ? 'Visible' : 'Hidden'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setIsNewCategory(false);
+                            setEditingCategory({ ...cat });
+                          }}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-zinc-700 bg-zinc-100 hover:bg-zinc-200 rounded-lg cursor-pointer"
+                        >
+                          <Edit3 className="w-3.5 h-3.5" />
+                          <span>Edit</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={saving}
+                          onClick={() => handleDeleteCategory(cat.id)}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-red-700 bg-red-50 hover:bg-red-100 rounded-lg cursor-pointer disabled:opacity-60"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>Delete</span>
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* ADD / EDIT CATEGORY TILE FORM */}
+          {activeTab === 'categories' && editingCategory && (
+            <form onSubmit={handleSaveCategoryForm} className="space-y-6">
+              <div className="flex items-center justify-between pb-3 border-b border-zinc-200">
+                <h3 className="font-display text-base font-bold text-zinc-900">
+                  {isNewCategory ? 'Add Category Tile' : `Edit Category: ${editingCategory.name}`}
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setEditingCategory(null)}
+                  className="text-xs font-medium text-zinc-600 hover:text-zinc-900 cursor-pointer"
+                >
+                  Back to list
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                <div className="space-y-3">
+                  <label className="block text-xs font-semibold text-zinc-700">
+                    Category Tile Image / Icon
+                  </label>
+                  <div className="aspect-[4/3] max-w-xs rounded-2xl overflow-hidden bg-[#F4F5F7] border border-zinc-200 p-4 flex items-center justify-center">
+                    <ResilientImage
+                      src={editingCategory.image}
+                      alt={editingCategory.name || 'Category preview'}
+                      className="w-full h-full object-contain rounded-xl"
+                    />
+                  </div>
+                  <label className="w-full max-w-xs inline-flex items-center justify-center gap-2 px-3 py-2 text-xs font-semibold text-zinc-800 bg-zinc-100 hover:bg-zinc-200 rounded-lg cursor-pointer">
+                    <ImagePlus className="w-4 h-4" />
+                    <span>Upload Tile Image from Device</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      onChange={handleCategoryImageUpload}
+                      className="hidden"
+                    />
+                  </label>
+                </div>
+
+                <div className="space-y-4">
+                  <div>
+                    <label className="block text-xs font-medium text-zinc-700 mb-1">
+                      Category Name * (must match Service category, e.g. Plumbing)
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      maxLength={60}
+                      list="service-categories-list"
+                      value={editingCategory.name}
+                      onChange={(e) =>
+                        setEditingCategory({ ...editingCategory, name: e.target.value })
+                      }
+                      placeholder="e.g. Plumbing, Electric, Cleaning, AC & Appliance"
+                      className="w-full px-3.5 py-2 text-sm border border-zinc-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F766E]"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-medium text-zinc-700 mb-1">
+                      Short Subtitle (shown when customer opens this category)
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={120}
+                      value={editingCategory.subtitle}
+                      onChange={(e) =>
+                        setEditingCategory({ ...editingCategory, subtitle: e.target.value })
+                      }
+                      placeholder="e.g. Taps, pipes, tanks & leak repairs"
+                      className="w-full px-3.5 py-2 text-sm border border-zinc-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F766E]"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-medium text-zinc-700 mb-1">
+                        Tile Tag Badge (Optional)
+                      </label>
+                      <input
+                        type="text"
+                        maxLength={30}
+                        value={editingCategory.badge}
+                        onChange={(e) =>
+                          setEditingCategory({ ...editingCategory, badge: e.target.value })
+                        }
+                        placeholder="e.g. 45 mins or New"
+                        className="w-full px-3.5 py-2 text-sm border border-zinc-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F766E]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-zinc-700 mb-1">
+                        Display Order
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        max={1000}
+                        value={editingCategory.sortOrder}
+                        onChange={(e) =>
+                          setEditingCategory({
+                            ...editingCategory,
+                            sortOrder: Math.max(0, Number(e.target.value) || 0),
+                          })
+                        }
+                        className="w-full px-3.5 py-2 text-sm font-mono border border-zinc-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F766E]"
+                      />
+                    </div>
+                  </div>
+
+                  <label className="flex items-center gap-2.5 text-sm text-zinc-800 cursor-pointer pt-1">
+                    <input
+                      type="checkbox"
+                      checked={editingCategory.active}
+                      onChange={(e) =>
+                        setEditingCategory({ ...editingCategory, active: e.target.checked })
+                      }
+                      className="w-4 h-4 accent-[#0F766E] rounded"
+                    />
+                    <span>Show this category tile on homepage</span>
+                  </label>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-end gap-3 pt-4 border-t border-zinc-200">
+                <button
+                  type="button"
+                  onClick={() => setEditingCategory(null)}
+                  className="px-4 py-2 text-sm font-medium text-zinc-700 bg-zinc-100 hover:bg-zinc-200 rounded-lg cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={saving}
+                  className="inline-flex items-center gap-2 px-5 py-2 text-sm font-semibold text-white bg-[#0F766E] hover:bg-[#0D5F58] rounded-lg cursor-pointer disabled:opacity-60"
+                >
+                  <Check className="w-4 h-4" />
+                  <span>{saving ? 'Saving...' : 'Save Category Tile'}</span>
+                </button>
+              </div>
+            </form>
+          )}
+
+          {/* OFFER POSTERS TAB (/posters) */}
+          {activeTab === 'posters' && !editingPoster && (
+            <div className="space-y-4">
+              <div className="flex items-center justify-between gap-4">
+                <div>
+                  <h3 className="font-display text-sm font-bold text-zinc-900">
+                    Offer Posters Carousel
+                  </h3>
+                  <p className="text-xs text-zinc-500">
+                    Upload wide promotional offer banners shown separately under &ldquo;Special Offers&rdquo;
                   </p>
                 </div>
                 <button
@@ -743,16 +1147,16 @@ export function AdminPanel({
                     setIsNewPoster(true);
                     setEditingPoster(createEmptyPoster());
                   }}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#0F766E] hover:bg-[#0D5F58] rounded-lg cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#0F766E] hover:bg-[#0D5F58] rounded-lg cursor-pointer shrink-0"
                 >
                   <Plus className="w-4 h-4" />
-                  <span>Add Poster</span>
+                  <span>Add Offer Poster</span>
                 </button>
               </div>
 
               {storeData.posters.length === 0 ? (
                 <div className="border border-zinc-200 rounded-xl p-8 text-center text-sm text-zinc-500">
-                  No posters created yet. Click Add Poster to launch a floating banner.
+                  No offer posters created yet. Click Add Offer Poster to launch one.
                 </div>
               ) : (
                 <div className="divide-y divide-zinc-200 border border-zinc-200 rounded-xl overflow-hidden">
@@ -766,7 +1170,14 @@ export function AdminPanel({
                           <ResilientImage src={poster.image} alt={poster.title} className="w-full h-full object-cover" />
                         </div>
                         <div className="min-w-0">
-                          <h4 className="text-sm font-semibold text-zinc-900 truncate">{poster.title}</h4>
+                          <div className="flex items-center gap-2">
+                            <h4 className="text-sm font-semibold text-zinc-900 truncate">{poster.title}</h4>
+                            {poster.badgeText && (
+                              <span className="px-2 py-0.5 text-[10px] font-bold rounded bg-[#0F766E] text-white shrink-0">
+                                {poster.badgeText}
+                              </span>
+                            )}
+                          </div>
                           <p className="text-xs text-zinc-500 truncate mt-0.5">{poster.subtitle}</p>
                         </div>
                       </div>
@@ -813,12 +1224,12 @@ export function AdminPanel({
             </div>
           )}
 
-          {/* ADD / EDIT POSTER FORM */}
+          {/* ADD / EDIT OFFER POSTER FORM */}
           {activeTab === 'posters' && editingPoster && (
             <form onSubmit={handleSavePosterForm} className="space-y-6">
               <div className="flex items-center justify-between pb-3 border-b border-zinc-200">
                 <h3 className="font-display text-base font-bold text-zinc-900">
-                  {isNewPoster ? 'Add Floating Poster' : `Edit Poster: ${editingPoster.title}`}
+                  {isNewPoster ? 'Add Offer Poster' : `Edit Offer Poster: ${editingPoster.title}`}
                 </h3>
                 <button
                   type="button"
@@ -831,17 +1242,17 @@ export function AdminPanel({
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                 <div className="space-y-3">
-                  <label className="block text-xs font-semibold text-zinc-700">Poster Image</label>
+                  <label className="block text-xs font-semibold text-zinc-700">Offer Poster Banner Image</label>
                   <div className="aspect-[16/9] rounded-xl overflow-hidden bg-zinc-100 border border-zinc-200">
                     <ResilientImage
                       src={editingPoster.image}
-                      alt={editingPoster.title || 'Poster preview'}
+                      alt={editingPoster.title || 'Offer poster preview'}
                       className="w-full h-full object-cover"
                     />
                   </div>
                   <label className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 text-xs font-semibold text-zinc-800 bg-zinc-100 hover:bg-zinc-200 rounded-lg cursor-pointer">
                     <ImagePlus className="w-4 h-4" />
-                    <span>Upload Poster Image</span>
+                    <span>Upload Poster Image from Device</span>
                     <input
                       type="file"
                       accept="image/*"
@@ -853,26 +1264,42 @@ export function AdminPanel({
 
                 <div className="space-y-4">
                   <div>
-                    <label className="block text-xs font-medium text-zinc-700 mb-1">Poster Title *</label>
+                    <label className="block text-xs font-medium text-zinc-700 mb-1">
+                      Offer Tag (Optional, e.g. Limited Offer)
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={40}
+                      value={editingPoster.badgeText || ''}
+                      onChange={(e) =>
+                        setEditingPoster({ ...editingPoster, badgeText: e.target.value })
+                      }
+                      placeholder="e.g. Limited Offer or 35% Off"
+                      className="w-full px-3.5 py-2 text-sm border border-zinc-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F766E]"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-medium text-zinc-700 mb-1">Poster Headline *</label>
                     <input
                       type="text"
                       required
                       maxLength={120}
                       value={editingPoster.title}
                       onChange={(e) => setEditingPoster({ ...editingPoster, title: e.target.value })}
-                      placeholder="e.g. Festive Deep Cleaning Offer"
+                      placeholder="e.g. Monsoon Home Care Mega Offer"
                       className="w-full px-3.5 py-2 text-sm border border-zinc-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F766E]"
                     />
                   </div>
 
                   <div>
-                    <label className="block text-xs font-medium text-zinc-700 mb-1">Offer Details</label>
+                    <label className="block text-xs font-medium text-zinc-700 mb-1">Poster Subtitle</label>
                     <textarea
                       rows={2}
                       maxLength={300}
                       value={editingPoster.subtitle}
                       onChange={(e) => setEditingPoster({ ...editingPoster, subtitle: e.target.value })}
-                      placeholder="e.g. Flat 20% off on 2BHK deep cleaning this week."
+                      placeholder="e.g. Book verified technicians across Aurangabad with zero hassle."
                       className="w-full px-3.5 py-2 text-sm border border-zinc-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F766E]"
                     />
                   </div>
@@ -885,12 +1312,12 @@ export function AdminPanel({
                         maxLength={60}
                         value={editingPoster.ctaLabel}
                         onChange={(e) => setEditingPoster({ ...editingPoster, ctaLabel: e.target.value })}
-                        placeholder="Book Offer"
+                        placeholder="Explore Offers"
                         className="w-full px-3.5 py-2 text-sm border border-zinc-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F766E]"
                       />
                     </div>
                     <div>
-                      <label className="block text-xs font-medium text-zinc-700 mb-1">Link to Category</label>
+                      <label className="block text-xs font-medium text-zinc-700 mb-1">Opens Category</label>
                       <select
                         value={editingPoster.categoryFilter}
                         onChange={(e) =>
@@ -899,9 +1326,19 @@ export function AdminPanel({
                         className="w-full px-3.5 py-2 text-sm border border-zinc-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-[#0F766E]"
                       >
                         <option value="All">All Services</option>
-                        <option value="Plumbing">Plumbing</option>
-                        <option value="Electric">Electric</option>
-                        <option value="Cleaning">Cleaning</option>
+                        {Array.from(
+                          new Set([
+                            ...DEFAULT_CATEGORIES,
+                            ...storeData.categories.map((c) => c.name),
+                            ...storeData.services.map((s) => s.category),
+                          ]),
+                        )
+                          .filter(Boolean)
+                          .map((catName) => (
+                            <option key={catName} value={catName}>
+                              {catName}
+                            </option>
+                          ))}
                       </select>
                     </div>
                   </div>
@@ -913,7 +1350,7 @@ export function AdminPanel({
                       onChange={(e) => setEditingPoster({ ...editingPoster, active: e.target.checked })}
                       className="w-4 h-4 accent-[#0F766E] rounded"
                     />
-                    <span>Show floating poster on website</span>
+                    <span>Show in &ldquo;Special Offers&rdquo; poster carousel</span>
                   </label>
                 </div>
               </div>
@@ -932,7 +1369,253 @@ export function AdminPanel({
                   className="inline-flex items-center gap-2 px-5 py-2 text-sm font-semibold text-white bg-[#0F766E] hover:bg-[#0D5F58] rounded-lg cursor-pointer disabled:opacity-60"
                 >
                   <Check className="w-4 h-4" />
-                  <span>{saving ? 'Saving...' : 'Save Poster'}</span>
+                  <span>{saving ? 'Saving...' : 'Save Offer Poster'}</span>
+                </button>
+              </div>
+            </form>
+          )}
+
+          {/* IN THE SPOTLIGHT SLIDES TAB (/spotlights) */}
+          {activeTab === 'spotlights' && !editingSpotlight && (
+            <div className="space-y-4">
+              <div className="flex items-center justify-between gap-4">
+                <div>
+                  <h3 className="font-display text-sm font-bold text-zinc-900">
+                    In the Spotlight Slider Cards
+                  </h3>
+                  <p className="text-xs text-zinc-500">
+                    Upload images &amp; green offer badges for the horizontal &ldquo;In the spotlight&rdquo; slider
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsNewSpotlight(true);
+                    setEditingSpotlight(createEmptySpotlight());
+                  }}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#0F766E] hover:bg-[#0D5F58] rounded-lg cursor-pointer shrink-0"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>Add Spotlight Card</span>
+                </button>
+              </div>
+
+              {storeData.spotlights.length === 0 ? (
+                <div className="border border-zinc-200 rounded-xl p-8 text-center text-sm text-zinc-500">
+                  No spotlight cards created yet. Click Add Spotlight Card to launch one.
+                </div>
+              ) : (
+                <div className="divide-y divide-zinc-200 border border-zinc-200 rounded-xl overflow-hidden">
+                  {storeData.spotlights.map((item) => (
+                    <div
+                      key={item.id}
+                      className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white"
+                    >
+                      <div className="flex items-center gap-3.5 min-w-0">
+                        <div className="w-20 h-12 rounded-lg overflow-hidden bg-zinc-100 shrink-0">
+                          <ResilientImage src={item.image} alt={item.title} className="w-full h-full object-cover" />
+                        </div>
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2">
+                            <h4 className="text-sm font-semibold text-zinc-900 truncate">{item.title}</h4>
+                            {item.badgeText && (
+                              <span className="px-2 py-0.5 text-[10px] font-bold rounded bg-[#1B7A4A] text-white shrink-0">
+                                {item.badgeText}
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-xs text-zinc-500 truncate mt-0.5">{item.subtitle}</p>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          disabled={saving}
+                          onClick={() => handleToggleSpotlightActive(item)}
+                          className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg cursor-pointer ${
+                            item.active
+                              ? 'bg-emerald-50 text-[#0F766E]'
+                              : 'bg-zinc-100 text-zinc-600'
+                          }`}
+                        >
+                          {item.active ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
+                          <span>{item.active ? 'Visible' : 'Hidden'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setIsNewSpotlight(false);
+                            setEditingSpotlight({ ...item });
+                          }}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-zinc-700 bg-zinc-100 hover:bg-zinc-200 rounded-lg cursor-pointer"
+                        >
+                          <Edit3 className="w-3.5 h-3.5" />
+                          <span>Edit</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={saving}
+                          onClick={() => handleDeleteSpotlight(item.id)}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-red-700 bg-red-50 hover:bg-red-100 rounded-lg cursor-pointer disabled:opacity-60"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>Delete</span>
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* ADD / EDIT SPOTLIGHT CARD FORM */}
+          {activeTab === 'spotlights' && editingSpotlight && (
+            <form onSubmit={handleSaveSpotlightForm} className="space-y-6">
+              <div className="flex items-center justify-between pb-3 border-b border-zinc-200">
+                <h3 className="font-display text-base font-bold text-zinc-900">
+                  {isNewSpotlight ? 'Add Spotlight Card' : `Edit Spotlight: ${editingSpotlight.title}`}
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setEditingSpotlight(null)}
+                  className="text-xs font-medium text-zinc-600 hover:text-zinc-900 cursor-pointer"
+                >
+                  Back to list
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                <div className="space-y-3">
+                  <label className="block text-xs font-semibold text-zinc-700">Spotlight Card Image</label>
+                  <div className="aspect-[16/9] rounded-xl overflow-hidden bg-zinc-100 border border-zinc-200">
+                    <ResilientImage
+                      src={editingSpotlight.image}
+                      alt={editingSpotlight.title || 'Spotlight preview'}
+                      className="w-full h-full object-cover"
+                    />
+                  </div>
+                  <label className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 text-xs font-semibold text-zinc-800 bg-zinc-100 hover:bg-zinc-200 rounded-lg cursor-pointer">
+                    <ImagePlus className="w-4 h-4" />
+                    <span>Upload Spotlight Image from Device</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      onChange={handleSpotlightImageUpload}
+                      className="hidden"
+                    />
+                  </label>
+                </div>
+
+                <div className="space-y-4">
+                  <div>
+                    <label className="block text-xs font-medium text-zinc-700 mb-1">
+                      Top Green Offer Badge (Optional, e.g. Up to ₹200 off)
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={40}
+                      value={editingSpotlight.badgeText || ''}
+                      onChange={(e) =>
+                        setEditingSpotlight({ ...editingSpotlight, badgeText: e.target.value })
+                      }
+                      placeholder="e.g. Up to ₹200 off or Free Visit"
+                      className="w-full px-3.5 py-2 text-sm border border-zinc-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F766E]"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-medium text-zinc-700 mb-1">Spotlight Title *</label>
+                    <input
+                      type="text"
+                      required
+                      maxLength={120}
+                      value={editingSpotlight.title}
+                      onChange={(e) => setEditingSpotlight({ ...editingSpotlight, title: e.target.value })}
+                      placeholder="e.g. Home Care & Purifier Checkup"
+                      className="w-full px-3.5 py-2 text-sm border border-zinc-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F766E]"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-medium text-zinc-700 mb-1">Spotlight Subtitle</label>
+                    <textarea
+                      rows={2}
+                      maxLength={300}
+                      value={editingSpotlight.subtitle}
+                      onChange={(e) => setEditingSpotlight({ ...editingSpotlight, subtitle: e.target.value })}
+                      placeholder="e.g. Flat ₹200 off on plumbing & deep cleaning this week."
+                      className="w-full px-3.5 py-2 text-sm border border-zinc-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F766E]"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-medium text-zinc-700 mb-1">Button Label</label>
+                      <input
+                        type="text"
+                        maxLength={60}
+                        value={editingSpotlight.ctaLabel}
+                        onChange={(e) => setEditingSpotlight({ ...editingSpotlight, ctaLabel: e.target.value })}
+                        placeholder="Book now"
+                        className="w-full px-3.5 py-2 text-sm border border-zinc-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F766E]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-zinc-700 mb-1">Opens Category</label>
+                      <select
+                        value={editingSpotlight.categoryFilter}
+                        onChange={(e) =>
+                          setEditingSpotlight({ ...editingSpotlight, categoryFilter: e.target.value })
+                        }
+                        className="w-full px-3.5 py-2 text-sm border border-zinc-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-[#0F766E]"
+                      >
+                        <option value="All">All Services</option>
+                        {Array.from(
+                          new Set([
+                            ...DEFAULT_CATEGORIES,
+                            ...storeData.categories.map((c) => c.name),
+                            ...storeData.services.map((s) => s.category),
+                          ]),
+                        )
+                          .filter(Boolean)
+                          .map((catName) => (
+                            <option key={catName} value={catName}>
+                              {catName}
+                            </option>
+                          ))}
+                      </select>
+                    </div>
+                  </div>
+
+                  <label className="flex items-center gap-2.5 text-sm text-zinc-800 cursor-pointer pt-1">
+                    <input
+                      type="checkbox"
+                      checked={editingSpotlight.active}
+                      onChange={(e) => setEditingSpotlight({ ...editingSpotlight, active: e.target.checked })}
+                      className="w-4 h-4 accent-[#0F766E] rounded"
+                    />
+                    <span>Show in &ldquo;In the spotlight&rdquo; slider on homepage</span>
+                  </label>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-end gap-3 pt-4 border-t border-zinc-200">
+                <button
+                  type="button"
+                  onClick={() => setEditingSpotlight(null)}
+                  className="px-4 py-2 text-sm font-medium text-zinc-700 bg-zinc-100 hover:bg-zinc-200 rounded-lg cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={saving}
+                  className="inline-flex items-center gap-2 px-5 py-2 text-sm font-semibold text-white bg-[#0F766E] hover:bg-[#0D5F58] rounded-lg cursor-pointer disabled:opacity-60"
+                >
+                  <Check className="w-4 h-4" />
+                  <span>{saving ? 'Saving...' : 'Save Spotlight Card'}</span>
                 </button>
               </div>
             </form>
