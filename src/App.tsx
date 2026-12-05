@@ -25,6 +25,7 @@ import { RateCardAddonsModal } from './components/RateCardAddonsModal.tsx';
 import { ResilientImage } from './components/ResilientImage.tsx';
 import { ServiceCard } from './components/ServiceCard.tsx';
 import { ServiceDetailModal } from './components/ServiceDetailModal.tsx';
+import { SplashScreen } from './components/SplashScreen.tsx';
 import { SpotlightCarousel } from './components/SpotlightCarousel.tsx';
 import { WhatsAppHelpWidget } from './components/WhatsAppHelpWidget.tsx';
 import { DEFAULT_STORE_DATA } from './data/defaultData.ts';
@@ -107,6 +108,7 @@ export default function App() {
     discountAmount: 0,
   });
 
+  const [showSplash, setShowSplash] = useState<boolean>(true);
   const [modalCategory, setModalCategory] = useState<string | null>(null);
   const [igReady, setIgReady] = useState<boolean>(false);
   const [igModalOpen, setIgModalOpen] = useState<boolean>(false);
@@ -335,6 +337,7 @@ export default function App() {
   useEffect(() => {
     if (!igReady) return;
     const anyBlockingModalOpen =
+      showSplash ||
       cartOpen ||
       adminPanelOpen ||
       lockModalOpen ||
@@ -350,6 +353,7 @@ export default function App() {
       setIgReady(false);
     }
   }, [
+    showSplash,
     igReady,
     cartOpen,
     adminPanelOpen,
@@ -444,6 +448,11 @@ export default function App() {
 
   return (
     <div id="top" className="min-h-screen flex flex-col bg-[#FAFAFA] text-zinc-900">
+      <SplashScreen
+        visible={showSplash}
+        onFinish={() => setShowSplash(false)}
+      />
+
       <Header
         totalCartItems={totalCartItems}
         onOpenCart={() => setCartOpen(true)}
@@ -888,7 +897,8 @@ export default function App() {
       </button>
 
       {/* Floating "May I help you?" WhatsApp Help Widget */}
-      {!cartOpen &&
+      {!showSplash &&
+        !cartOpen &&
         !adminPanelOpen &&
         !lockModalOpen &&
         !modalCategory &&
@@ -903,7 +913,8 @@ export default function App() {
         )}
 
       {/* Bottom-Right Corner Floating "Book Your Own Service" Pop-up */}
-      {!cartOpen &&
+      {!showSplash &&
+        !cartOpen &&
         !adminPanelOpen &&
         !lockModalOpen &&
         !modalCategory &&
