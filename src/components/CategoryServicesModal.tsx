@@ -1,4 +1,4 @@
-import { ArrowRight, ShoppingBag, Wrench, X } from 'lucide-react';
+import { ArrowLeft, ArrowRight, ShoppingBag, Wrench, X } from 'lucide-react';
 import type { CategoryTileItem, ServiceItem } from '../types.ts';
 import { ResilientImage } from './ResilientImage.tsx';
 import { ServiceCard } from './ServiceCard.tsx';
@@ -51,21 +51,25 @@ export function CategoryServicesModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-6 bg-black/55 backdrop-blur-[2px]"
-      onClick={onClose}
+      className="fixed inset-0 z-50 bg-white flex flex-col w-full h-full overflow-hidden"
       role="dialog"
       aria-modal="true"
       aria-label={`${isAll ? 'All' : category} services`}
     >
-      <div
-        className="bg-white w-full sm:max-w-5xl max-h-[90vh] rounded-t-3xl sm:rounded-3xl shadow-2xl border border-zinc-200 flex flex-col overflow-hidden"
-        onClick={(e) => e.stopPropagation()}
-      >
-        {/* Header */}
-        <div className="px-5 sm:px-6 py-4 border-b border-zinc-200 flex items-center justify-between gap-4 shrink-0 bg-white">
+      {/* Full-Screen Top Header */}
+      <div className="border-b border-zinc-200 bg-white shrink-0">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 py-3.5 sm:py-4 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Back to categories"
+              className="p-2 -ml-1 text-zinc-700 hover:text-zinc-900 hover:bg-zinc-100 rounded-xl transition-colors shrink-0 cursor-pointer"
+            >
+              <ArrowLeft className="w-5 h-5" />
+            </button>
             {activeTile?.image && (
-              <div className="w-11 h-11 rounded-xl bg-[#F4F5F7] border border-zinc-200 p-1 shrink-0 overflow-hidden">
+              <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-xl bg-[#F4F5F7] border border-zinc-200 p-1 shrink-0 overflow-hidden">
                 <ResilientImage
                   src={activeTile.image}
                   alt={activeTile.name}
@@ -75,7 +79,7 @@ export function CategoryServicesModal({
             )}
             <div className="min-w-0">
               <div className="flex items-center gap-2">
-                <h2 className="font-display text-lg sm:text-xl font-bold text-zinc-900 truncate">
+                <h2 className="font-display text-base sm:text-xl font-bold text-zinc-900 truncate">
                   {isAll ? 'All Home Services' : `${category} Services`}
                 </h2>
                 <span className="px-2 py-0.5 text-xs font-mono font-semibold bg-zinc-100 text-zinc-700 rounded-md shrink-0 tabular-nums">
@@ -97,9 +101,11 @@ export function CategoryServicesModal({
             <X className="w-5 h-5" />
           </button>
         </div>
+      </div>
 
-        {/* Category Switcher Tabs */}
-        <div className="px-5 sm:px-6 py-2.5 bg-zinc-50 border-b border-zinc-200 flex items-center gap-1.5 overflow-x-auto shrink-0">
+      {/* Category Switcher Tabs */}
+      <div className="bg-zinc-50 border-b border-zinc-200 shrink-0">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 py-2.5 flex items-center gap-1.5 overflow-x-auto">
           {categories.map((cat) => {
             const active = cat.toLowerCase() === category.toLowerCase();
             return (
@@ -118,9 +124,11 @@ export function CategoryServicesModal({
             );
           })}
         </div>
+      </div>
 
-        {/* Services List */}
-        <div className="flex-1 overflow-y-auto p-4 sm:p-6 bg-[#FAFAFA]">
+      {/* Full-Screen Double (2-Column) Services Grid */}
+      <div className="flex-1 overflow-y-auto bg-[#FAFAFA]">
+        <div className="max-w-6xl mx-auto px-3 sm:px-6 py-4 sm:py-6">
           {matchingServices.length === 0 ? (
             <div className="bg-white border border-zinc-200 rounded-2xl p-8 sm:p-12 text-center space-y-4">
               <p className="font-display text-base font-bold text-zinc-900">
@@ -139,7 +147,7 @@ export function CategoryServicesModal({
               </button>
             </div>
           ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+            <div className="grid grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-5">
               {matchingServices.map((service) => (
                 <div
                   key={service.id}
@@ -168,10 +176,12 @@ export function CategoryServicesModal({
             </div>
           )}
         </div>
+      </div>
 
-        {/* Bottom Cart Bar inside Category Sheet */}
-        {totalCartItems > 0 && (
-          <div className="px-5 sm:px-6 py-3.5 bg-[#18181B] text-white flex items-center justify-between gap-4 shrink-0">
+      {/* Bottom Sticky Cart Bar */}
+      {totalCartItems > 0 && (
+        <div className="bg-[#18181B] text-white shrink-0 border-t border-zinc-800">
+          <div className="max-w-6xl mx-auto px-4 sm:px-6 py-3.5 flex items-center justify-between gap-4">
             <div className="tabular-nums">
               <p className="text-xs text-zinc-300">
                 {totalCartItems} {totalCartItems === 1 ? 'Service' : 'Services'} selected
@@ -191,8 +201,8 @@ export function CategoryServicesModal({
               <ArrowRight className="w-4 h-4" />
             </button>
           </div>
-        )}
-      </div>
+        </div>
+      )}
     </div>
   );
 }
