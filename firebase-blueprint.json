@@ -158,6 +158,9 @@
           "type": "string",
           "maxLength": 300000
         },
+        "seededDefaults": {
+          "type": "boolean"
+        },
         "updatedAt": {
           "type": "string",
           "format": "date-time"

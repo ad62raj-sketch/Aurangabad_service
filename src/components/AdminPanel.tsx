@@ -184,18 +184,28 @@ export function AdminPanel({
     setTimeout(() => setStatusMessage(null), 4000);
   };
 
-  const ensureInitializedThenRun = async (action: () => Promise<void>, successText: string): Promise<boolean> => {
+  const ensureInitializedThenRun = async (
+    action: () => Promise<void>,
+    successText: string,
+    skipIdOnFirstSeed?: string,
+  ): Promise<boolean> => {
     setSaving(true);
     try {
       if (!dbInitialized) {
-        await seedInitialStoreToDb(storeData);
+        await seedInitialStoreToDb(storeData, { skipId: skipIdOnFirstSeed });
       }
       await action();
       notify('success', successText);
       return true;
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Database save failed.';
-      notify('error', msg.includes('Missing or insufficient permissions') ? 'Firestore rules blocked this write.' : 'Could not save to Firestore database.');
+      console.error('AdminPanel write error:', msg);
+      notify(
+        'error',
+        msg.includes('Missing or insufficient permissions') || msg.includes('PERMISSION_DENIED')
+          ? 'Firestore rules blocked this write.'
+          : 'Could not save to Firestore database. Please try again.',
+      );
       return false;
     } finally {
       setSaving(false);
@@ -278,6 +288,7 @@ export function AdminPanel({
     await ensureInitializedThenRun(
       () => deleteServiceInDb(serviceId),
       'Service deleted from Firestore.',
+      serviceId,
     );
   };
 
@@ -331,6 +342,7 @@ export function AdminPanel({
     await ensureInitializedThenRun(
       () => deleteCategoryTileInDb(categoryId),
       'Category tile deleted from Firestore.',
+      categoryId,
     );
   };
 
@@ -384,6 +396,7 @@ export function AdminPanel({
     await ensureInitializedThenRun(
       () => deletePosterInDb(posterId),
       'Offer poster deleted from Firestore.',
+      posterId,
     );
   };
 
@@ -437,6 +450,7 @@ export function AdminPanel({
     await ensureInitializedThenRun(
       () => deleteSpotlightInDb(spotlightId),
       'Spotlight card deleted from Firestore.',
+      spotlightId,
     );
   };
 
@@ -478,6 +492,7 @@ export function AdminPanel({
     await ensureInitializedThenRun(
       () => deleteCouponInDb(couponId),
       'Coupon deleted from Firestore.',
+      couponId,
     );
   };
 

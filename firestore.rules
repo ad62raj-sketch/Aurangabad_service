@@ -141,7 +141,7 @@ service cloud.firestore {
         ]) &&
         data.keys().hasOnly([
           'whatsappNumber', 'defaultVisitingCharge', 'singleVisitFeePerOrder',
-          'upiId', 'upiAccountNumber', 'upiQrImage', 'updatedAt'
+          'upiId', 'upiAccountNumber', 'upiQrImage', 'seededDefaults', 'updatedAt'
         ]) &&
         data.whatsappNumber is string &&
         data.whatsappNumber.size() >= 10 &&
@@ -154,6 +154,7 @@ service cloud.firestore {
         (!('upiId' in data) || (data.upiId is string && data.upiId.size() <= 100)) &&
         (!('upiAccountNumber' in data) || (data.upiAccountNumber is string && data.upiAccountNumber.size() <= 20)) &&
         (!('upiQrImage' in data) || (data.upiQrImage is string && data.upiQrImage.size() <= 300000)) &&
+        (!('seededDefaults' in data) || data.seededDefaults is bool) &&
         data.updatedAt is timestamp;
     }
 
@@ -284,7 +285,7 @@ service cloud.firestore {
         incoming().updatedAt == request.time &&
         incoming().diff(existing()).affectedKeys().hasOnly([
           'whatsappNumber', 'defaultVisitingCharge', 'singleVisitFeePerOrder',
-          'upiId', 'upiAccountNumber', 'upiQrImage', 'updatedAt'
+          'upiId', 'upiAccountNumber', 'upiQrImage', 'seededDefaults', 'updatedAt'
         ]);
       allow delete: if false;
     }

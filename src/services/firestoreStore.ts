@@ -141,7 +141,10 @@ export function subscribeToStoreData(callbacks: {
   const unsubServices = onSnapshot(
     collection(db, 'services'),
     (snapshot) => {
-      const list: ServiceItem[] = snapshot.docs.map((d) => d.data() as ServiceItem);
+      const list: ServiceItem[] = snapshot.docs.map((d) => ({
+        ...(d.data() as ServiceItem),
+        id: d.id,
+      }));
       callbacks.onServices(list, snapshot.empty);
     },
     (error) => {
@@ -156,7 +159,10 @@ export function subscribeToStoreData(callbacks: {
   const unsubPosters = onSnapshot(
     collection(db, 'posters'),
     (snapshot) => {
-      const list: PosterItem[] = snapshot.docs.map((d) => d.data() as PosterItem);
+      const list: PosterItem[] = snapshot.docs.map((d) => ({
+        ...(d.data() as PosterItem),
+        id: d.id,
+      }));
       callbacks.onPosters(list, snapshot.empty);
     },
     (error) => {
@@ -171,7 +177,10 @@ export function subscribeToStoreData(callbacks: {
   const unsubSpotlights = onSnapshot(
     collection(db, 'spotlights'),
     (snapshot) => {
-      const list: SpotlightItem[] = snapshot.docs.map((d) => d.data() as SpotlightItem);
+      const list: SpotlightItem[] = snapshot.docs.map((d) => ({
+        ...(d.data() as SpotlightItem),
+        id: d.id,
+      }));
       callbacks.onSpotlights(list, snapshot.empty);
     },
     (error) => {
@@ -187,7 +196,10 @@ export function subscribeToStoreData(callbacks: {
     collection(db, 'categories'),
     (snapshot) => {
       const list: CategoryTileItem[] = snapshot.docs
-        .map((d) => d.data() as CategoryTileItem)
+        .map((d) => ({
+          ...(d.data() as CategoryTileItem),
+          id: d.id,
+        }))
         .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0));
       callbacks.onCategories(list, snapshot.empty);
     },
@@ -203,7 +215,10 @@ export function subscribeToStoreData(callbacks: {
   const unsubCoupons = onSnapshot(
     collection(db, 'coupons'),
     (snapshot) => {
-      const list: CouponItem[] = snapshot.docs.map((d) => d.data() as CouponItem);
+      const list: CouponItem[] = snapshot.docs.map((d) => ({
+        ...(d.data() as CouponItem),
+        id: d.id,
+      }));
       callbacks.onCoupons(list, snapshot.empty);
     },
     (error) => {
@@ -459,6 +474,7 @@ export async function saveSettingsInDb(settings: StoreSettings): Promise<void> {
   try {
     await setDoc(doc(db, 'settings', 'store'), {
       ...payload,
+      seededDefaults: true,
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
@@ -466,14 +482,49 @@ export async function saveSettingsInDb(settings: StoreSettings): Promise<void> {
   }
 }
 
-export async function seedInitialStoreToDb(data: StoreData): Promise<void> {
+export async function markStoreSeededInDb(): Promise<void> {
+  const settingsRef = doc(db, 'settings', 'store');
+  try {
+    const snap = await getDoc(settingsRef);
+    if (snap.exists() && snap.data()?.seededDefaults !== true) {
+      await updateDoc(settingsRef, {
+        seededDefaults: true,
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, 'settings/store');
+  }
+}
+
+export async function seedInitialStoreToDb(
+  data: StoreData,
+  options?: { force?: boolean; skipId?: string },
+): Promise<void> {
   const path = 'services/batch-seed';
   try {
+    const settingsRef = doc(db, 'settings', 'store');
+    const settingsSnap = await getDoc(settingsRef);
+
+    // Never re-seed default items if store settings already exist in Firestore,
+    // so admin deletions and edits remain permanent across reloads and devices.
+    if (settingsSnap.exists() && !options?.force) {
+      if (settingsSnap.data()?.seededDefaults !== true) {
+        await updateDoc(settingsRef, {
+          seededDefaults: true,
+          updatedAt: serverTimestamp(),
+        });
+      }
+      return;
+    }
+
+    const skipId = options?.skipId;
     const batch = writeBatch(db);
     let hasWrites = false;
 
     for (const svc of data.services) {
       const payload = buildServicePayload(svc);
+      if (skipId && payload.id === skipId) continue;
       const ref = doc(db, 'services', payload.id);
       const snap = await getDoc(ref);
       if (!snap.exists()) {
@@ -488,6 +539,7 @@ export async function seedInitialStoreToDb(data: StoreData): Promise<void> {
 
     for (const poster of data.posters) {
       const payload = buildPosterPayload(poster);
+      if (skipId && payload.id === skipId) continue;
       const ref = doc(db, 'posters', payload.id);
       const snap = await getDoc(ref);
       if (!snap.exists()) {
@@ -502,6 +554,7 @@ export async function seedInitialStoreToDb(data: StoreData): Promise<void> {
 
     for (const spotlight of data.spotlights) {
       const payload = buildSpotlightPayload(spotlight);
+      if (skipId && payload.id === skipId) continue;
       const ref = doc(db, 'spotlights', payload.id);
       const snap = await getDoc(ref);
       if (!snap.exists()) {
@@ -516,6 +569,7 @@ export async function seedInitialStoreToDb(data: StoreData): Promise<void> {
 
     for (const cat of data.categories) {
       const payload = buildCategoryTilePayload(cat);
+      if (skipId && payload.id === skipId) continue;
       const ref = doc(db, 'categories', payload.id);
       const snap = await getDoc(ref);
       if (!snap.exists()) {
@@ -530,6 +584,7 @@ export async function seedInitialStoreToDb(data: StoreData): Promise<void> {
 
     for (const coupon of data.coupons) {
       const payload = buildCouponPayload(coupon);
+      if (skipId && payload.id === skipId) continue;
       const ref = doc(db, 'coupons', payload.id);
       const snap = await getDoc(ref);
       if (!snap.exists()) {
@@ -542,12 +597,17 @@ export async function seedInitialStoreToDb(data: StoreData): Promise<void> {
       }
     }
 
-    const settingsRef = doc(db, 'settings', 'store');
-    const settingsSnap = await getDoc(settingsRef);
     if (!settingsSnap.exists()) {
       const settingsPayload = buildSettingsPayload(data.settings);
       batch.set(settingsRef, {
         ...settingsPayload,
+        seededDefaults: true,
+        updatedAt: serverTimestamp(),
+      });
+      hasWrites = true;
+    } else if (settingsSnap.data()?.seededDefaults !== true) {
+      batch.update(settingsRef, {
+        seededDefaults: true,
         updatedAt: serverTimestamp(),
       });
       hasWrites = true;

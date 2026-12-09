@@ -65,6 +65,7 @@ export interface StoreSettings {
   upiId?: string;
   upiAccountNumber?: string;
   upiQrImage?: string;
+  seededDefaults?: boolean;
 }
 
 export interface StoreData {

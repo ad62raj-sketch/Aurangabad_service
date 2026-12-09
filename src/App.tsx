@@ -29,7 +29,11 @@ import { SplashScreen } from './components/SplashScreen.tsx';
 import { SpotlightCarousel } from './components/SpotlightCarousel.tsx';
 import { WhatsAppHelpWidget } from './components/WhatsAppHelpWidget.tsx';
 import { DEFAULT_STORE_DATA } from './data/defaultData.ts';
-import { seedInitialStoreToDb, subscribeToStoreData } from './services/firestoreStore.ts';
+import {
+  markStoreSeededInDb,
+  seedInitialStoreToDb,
+  subscribeToStoreData,
+} from './services/firestoreStore.ts';
 import type {
   CartEntry,
   CategoryTileItem,
@@ -51,7 +55,7 @@ export default function App() {
   const [dbCategories, setDbCategories] = useState<CategoryTileItem[] | null>(null);
   const [dbCoupons, setDbCoupons] = useState<CouponItem[] | null>(null);
   const [dbSettings, setDbSettings] = useState<StoreSettings | null>(null);
-  const [dbInitialized, setDbInitialized] = useState<boolean>(false);
+  const [settingsLoaded, setSettingsLoaded] = useState<boolean>(false);
 
   const [cart, setCart] = useState<CartEntry[]>(() => {
     try {
@@ -144,48 +148,24 @@ export default function App() {
   // Subscribe to real-time Firestore collections
   useEffect(() => {
     const { unsubscribe } = subscribeToStoreData({
-      onServices: (services, emptyInDb) => {
-        if (!emptyInDb) {
-          setDbServices(services);
-          setDbInitialized(true);
-        } else {
-          setDbServices((prev) => (prev === null ? null : []));
-        }
+      onServices: (services) => {
+        setDbServices(services);
       },
-      onPosters: (posters, emptyInDb) => {
-        if (!emptyInDb) {
-          setDbPosters(posters);
-        } else {
-          setDbPosters((prev) => (prev === null ? null : []));
-        }
+      onPosters: (posters) => {
+        setDbPosters(posters);
       },
-      onSpotlights: (spotlights, emptyInDb) => {
-        if (!emptyInDb) {
-          setDbSpotlights(spotlights);
-        } else {
-          setDbSpotlights((prev) => (prev === null ? null : []));
-        }
+      onSpotlights: (spotlights) => {
+        setDbSpotlights(spotlights);
       },
-      onCategories: (categoriesList, emptyInDb) => {
-        if (!emptyInDb) {
-          setDbCategories(categoriesList);
-          setDbInitialized(true);
-        } else {
-          setDbCategories((prev) => (prev === null ? null : []));
-        }
+      onCategories: (categoriesList) => {
+        setDbCategories(categoriesList);
       },
-      onCoupons: (coupons, emptyInDb) => {
-        if (!emptyInDb) {
-          setDbCoupons(coupons);
-        } else {
-          setDbCoupons((prev) => (prev === null ? null : []));
-        }
+      onCoupons: (coupons) => {
+        setDbCoupons(coupons);
       },
       onSettings: (settings) => {
-        if (settings) {
-          setDbSettings(settings);
-          setDbInitialized(true);
-        }
+        setSettingsLoaded(true);
+        setDbSettings(settings);
       },
       onError: (err) => {
         console.error('Live store subscription warning:', err.message);
@@ -194,15 +174,47 @@ export default function App() {
     return () => unsubscribe();
   }, []);
 
-  // Auto-seed starter catalog & category tiles into Firestore once when admin unlocks panel
+  const allCollectionsLoaded =
+    settingsLoaded &&
+    dbServices !== null &&
+    dbPosters !== null &&
+    dbSpotlights !== null &&
+    dbCategories !== null &&
+    dbCoupons !== null;
+
+  const dbInitialized = useMemo(() => {
+    if (dbSettings !== null) return true;
+    return (
+      (dbServices?.length ?? 0) > 0 ||
+      (dbPosters?.length ?? 0) > 0 ||
+      (dbSpotlights?.length ?? 0) > 0 ||
+      (dbCategories?.length ?? 0) > 0 ||
+      (dbCoupons?.length ?? 0) > 0
+    );
+  }, [dbSettings, dbServices, dbPosters, dbSpotlights, dbCategories, dbCoupons]);
+
+  // Seed defaults ONLY once on a completely empty brand-new database.
+  // Never re-seed if settings/store or any documents already exist in Firestore.
   useEffect(() => {
-    if (passwordUnlocked && !autoSeededRef.current) {
+    if (!passwordUnlocked || !allCollectionsLoaded || autoSeededRef.current) {
+      return;
+    }
+    if (dbSettings && dbSettings.seededDefaults !== true) {
+      autoSeededRef.current = true;
+      markStoreSeededInDb().catch(() => {
+        autoSeededRef.current = false;
+      });
+      return;
+    }
+    if (!dbInitialized) {
       autoSeededRef.current = true;
       seedInitialStoreToDb(DEFAULT_STORE_DATA).catch(() => {
         autoSeededRef.current = false;
       });
+    } else {
+      autoSeededRef.current = true;
     }
-  }, [passwordUnlocked]);
+  }, [passwordUnlocked, allCollectionsLoaded, dbInitialized, dbSettings]);
 
   useEffect(() => {
     try {
@@ -217,14 +229,11 @@ export default function App() {
       return DEFAULT_STORE_DATA;
     }
     return {
-      services: dbServices ?? DEFAULT_STORE_DATA.services,
-      posters: dbPosters ?? DEFAULT_STORE_DATA.posters,
-      spotlights: dbSpotlights ?? DEFAULT_STORE_DATA.spotlights,
-      categories:
-        dbCategories && dbCategories.length > 0
-          ? dbCategories
-          : DEFAULT_STORE_DATA.categories,
-      coupons: dbCoupons ?? DEFAULT_STORE_DATA.coupons,
+      services: dbServices ?? [],
+      posters: dbPosters ?? [],
+      spotlights: dbSpotlights ?? [],
+      categories: dbCategories ?? [],
+      coupons: dbCoupons ?? [],
       settings: {
         ...DEFAULT_STORE_DATA.settings,
         ...(dbSettings ?? {}),
