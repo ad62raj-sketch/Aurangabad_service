@@ -21,6 +21,8 @@ import { Header } from './components/Header.tsx';
 import { InstagramFollowModal } from './components/InstagramFollowModal.tsx';
 import { PaymentSuccessOverlay } from './components/PaymentSuccessOverlay.tsx';
 import { PosterCarousel } from './components/PosterCarousel.tsx';
+import { ProductDetailModal } from './components/ProductDetailModal.tsx';
+import { ProductsSection } from './components/ProductsSection.tsx';
 import { RateCardAddonsModal } from './components/RateCardAddonsModal.tsx';
 import { ResilientImage } from './components/ResilientImage.tsx';
 import { ServiceCard } from './components/ServiceCard.tsx';
@@ -32,6 +34,7 @@ import { DEFAULT_STORE_DATA } from './data/defaultData.ts';
 import {
   markStoreSeededInDb,
   seedInitialStoreToDb,
+  seedStarterProductsOnceInDb,
   subscribeToStoreData,
 } from './services/firestoreStore.ts';
 import type {
@@ -39,17 +42,23 @@ import type {
   CategoryTileItem,
   CouponItem,
   PosterItem,
+  ProductItem,
   ServiceItem,
   SpotlightItem,
   StoreData,
   StoreSettings,
 } from './types.ts';
-import { calculateBillSummary, getCartKey } from './utils/whatsapp.ts';
+import {
+  calculateBillSummary,
+  getCartKey,
+  getProductCartKey,
+} from './utils/whatsapp.ts';
 
 const LOCAL_CART_KEY = 'aurangabad_service_cart_v1';
 
 export default function App() {
   const [dbServices, setDbServices] = useState<ServiceItem[] | null>(null);
+  const [dbProducts, setDbProducts] = useState<ProductItem[] | null>(null);
   const [dbPosters, setDbPosters] = useState<PosterItem[] | null>(null);
   const [dbSpotlights, setDbSpotlights] = useState<SpotlightItem[] | null>(null);
   const [dbCategories, setDbCategories] = useState<CategoryTileItem[] | null>(null);
@@ -64,15 +73,35 @@ export default function App() {
         const parsed = JSON.parse(saved) as Partial<CartEntry>[];
         if (Array.isArray(parsed)) {
           return parsed
-            .filter((item): item is Partial<CartEntry> & { serviceId: string; quantity: number } =>
-              Boolean(item && typeof item.serviceId === 'string' && typeof item.quantity === 'number'),
+            .filter((item): item is Partial<CartEntry> & { quantity: number } =>
+              Boolean(
+                item &&
+                  typeof item.quantity === 'number' &&
+                  item.quantity > 0 &&
+                  ((item.itemType === 'product' && typeof item.productId === 'string') ||
+                    typeof item.serviceId === 'string'),
+              ),
             )
-            .map((item) => ({
-              cartKey: item.cartKey || getCartKey(item.serviceId, item.priceListItemId),
-              serviceId: item.serviceId,
-              ...(item.priceListItemId ? { priceListItemId: item.priceListItemId } : {}),
-              quantity: item.quantity,
-            }));
+            .map((item) => {
+              if (item.itemType === 'product' && typeof item.productId === 'string') {
+                return {
+                  cartKey: item.cartKey || getProductCartKey(item.productId, item.variantId),
+                  itemType: 'product' as const,
+                  productId: item.productId,
+                  ...(item.variantId ? { variantId: item.variantId } : {}),
+                  quantity: item.quantity,
+                };
+              }
+              const serviceId = item.serviceId as string;
+              return {
+                cartKey: item.cartKey || getCartKey(serviceId, item.priceListItemId),
+                itemType: 'service' as const,
+                serviceId,
+                ...(item.priceListItemId ? { priceListItemId: item.priceListItemId } : {}),
+                quantity: item.quantity,
+              };
+            })
+            .filter((entry, _idx, arr) => entry.itemType === arr[0]?.itemType);
         }
       }
     } catch {
@@ -100,6 +129,11 @@ export default function App() {
   const [cartPopupVisible, setCartPopupVisible] = useState<boolean>(false);
   const [lastAddedServiceName, setLastAddedServiceName] = useState<string>('');
   const [detailService, setDetailService] = useState<ServiceItem | null>(null);
+  const [detailProductState, setDetailProductState] = useState<{
+    product: ProductItem;
+    variantId?: string;
+  } | null>(null);
+  const detailProduct = detailProductState?.product ?? null;
   const [addonsServiceId, setAddonsServiceId] = useState<string | null>(null);
   const [customServiceModalOpen, setCustomServiceModalOpen] = useState<boolean>(false);
   const [couponCelebration, setCouponCelebration] = useState<{
@@ -126,11 +160,18 @@ export default function App() {
   });
   const paymentDoneCallbackRef = useRef<(() => void) | null>(null);
 
+  const [cartConflictPrompt, setCartConflictPrompt] = useState<{
+    incomingType: 'service' | 'product';
+    incomingName: string;
+    onConfirmReplace: () => void;
+  } | null>(null);
+
   // Admin password lock state
   const [lockModalOpen, setLockModalOpen] = useState<boolean>(false);
   const [adminPanelOpen, setAdminPanelOpen] = useState<boolean>(false);
   const [passwordUnlocked, setPasswordUnlocked] = useState<boolean>(false);
   const autoSeededRef = useRef<boolean>(false);
+  const productsSeededRef = useRef<boolean>(false);
 
   useEffect(() => {
     const handleOutsideClick = (event: MouseEvent) => {
@@ -150,6 +191,9 @@ export default function App() {
     const { unsubscribe } = subscribeToStoreData({
       onServices: (services) => {
         setDbServices(services);
+      },
+      onProducts: (products) => {
+        setDbProducts(products);
       },
       onPosters: (posters) => {
         setDbPosters(posters);
@@ -177,6 +221,7 @@ export default function App() {
   const allCollectionsLoaded =
     settingsLoaded &&
     dbServices !== null &&
+    dbProducts !== null &&
     dbPosters !== null &&
     dbSpotlights !== null &&
     dbCategories !== null &&
@@ -186,12 +231,13 @@ export default function App() {
     if (dbSettings !== null) return true;
     return (
       (dbServices?.length ?? 0) > 0 ||
+      (dbProducts?.length ?? 0) > 0 ||
       (dbPosters?.length ?? 0) > 0 ||
       (dbSpotlights?.length ?? 0) > 0 ||
       (dbCategories?.length ?? 0) > 0 ||
       (dbCoupons?.length ?? 0) > 0
     );
-  }, [dbSettings, dbServices, dbPosters, dbSpotlights, dbCategories, dbCoupons]);
+  }, [dbSettings, dbServices, dbProducts, dbPosters, dbSpotlights, dbCategories, dbCoupons]);
 
   // Seed defaults ONLY once on a completely empty brand-new database.
   // Never re-seed if settings/store or any documents already exist in Firestore.
@@ -216,6 +262,21 @@ export default function App() {
     }
   }, [passwordUnlocked, allCollectionsLoaded, dbInitialized, dbSettings]);
 
+  // One-time seed for starter products on existing initialized stores
+  useEffect(() => {
+    if (!allCollectionsLoaded || productsSeededRef.current) {
+      return;
+    }
+    if (dbSettings && dbSettings.seededProducts !== true) {
+      productsSeededRef.current = true;
+      seedStarterProductsOnceInDb(DEFAULT_STORE_DATA.products).catch(() => {
+        productsSeededRef.current = false;
+      });
+    } else if (dbSettings?.seededProducts === true) {
+      productsSeededRef.current = true;
+    }
+  }, [allCollectionsLoaded, dbSettings]);
+
   useEffect(() => {
     try {
       localStorage.setItem(LOCAL_CART_KEY, JSON.stringify(cart));
@@ -228,8 +289,16 @@ export default function App() {
     if (!dbInitialized) {
       return DEFAULT_STORE_DATA;
     }
+    const productsList =
+      dbSettings?.seededProducts === true
+        ? dbProducts ?? []
+        : dbProducts && dbProducts.length > 0
+          ? dbProducts
+          : DEFAULT_STORE_DATA.products;
+
     return {
       services: dbServices ?? [],
+      products: productsList,
       posters: dbPosters ?? [],
       spotlights: dbSpotlights ?? [],
       categories: dbCategories ?? [],
@@ -243,7 +312,7 @@ export default function App() {
         upiQrImage: dbSettings?.upiQrImage || DEFAULT_STORE_DATA.settings.upiQrImage,
       },
     };
-  }, [dbInitialized, dbServices, dbPosters, dbSpotlights, dbCategories, dbCoupons, dbSettings]);
+  }, [dbInitialized, dbServices, dbProducts, dbPosters, dbSpotlights, dbCategories, dbCoupons, dbSettings]);
 
   const categories = useMemo(() => {
     const unique = new Set<string>(['All']);
@@ -325,8 +394,15 @@ export default function App() {
   );
 
   const cartBill = useMemo(
-    () => calculateBillSummary(cart, storeData.services, storeData.settings),
-    [cart, storeData.services, storeData.settings],
+    () =>
+      calculateBillSummary(
+        cart,
+        storeData.services,
+        storeData.settings,
+        undefined,
+        storeData.products,
+      ),
+    [cart, storeData.services, storeData.settings, storeData.products],
   );
 
   useEffect(() => {
@@ -352,7 +428,9 @@ export default function App() {
       lockModalOpen ||
       Boolean(modalCategory) ||
       Boolean(detailService) ||
+      Boolean(detailProduct) ||
       Boolean(addonsService) ||
+      Boolean(cartConflictPrompt) ||
       customServiceModalOpen ||
       couponCelebration.visible ||
       paymentSuccess.visible;
@@ -369,7 +447,9 @@ export default function App() {
     lockModalOpen,
     modalCategory,
     detailService,
+    detailProduct,
     addonsService,
+    cartConflictPrompt,
     customServiceModalOpen,
     couponCelebration.visible,
     paymentSuccess.visible,
@@ -378,44 +458,152 @@ export default function App() {
   const getCartQty = (serviceId: string): number =>
     cart.find((c) => c.cartKey === getCartKey(serviceId))?.quantity ?? 0;
 
+  const getProductQty = (productId: string, variantId?: string): number =>
+    cart.find((c) => c.cartKey === getProductCartKey(productId, variantId))?.quantity ?? 0;
+
   const getSubItemQty = (serviceId: string, priceListItemId: string): number =>
     cart.find((c) => c.cartKey === getCartKey(serviceId, priceListItemId))?.quantity ?? 0;
+
+  const hasProductInCart = cart.some((c) => c.quantity > 0 && c.itemType === 'product');
+  const hasServiceInCart = cart.some((c) => c.quantity > 0 && c.itemType !== 'product');
 
   const handleAddToCart = (serviceId: string, openAddonsPrompt = true) => {
     const addedSvc = storeData.services.find((s) => s.id === serviceId);
     const key = getCartKey(serviceId);
-    setCart((prev) => {
-      const existing = prev.find((c) => c.cartKey === key);
-      if (existing) {
-        return prev.map((c) =>
-          c.cartKey === key ? { ...c, quantity: c.quantity + 1 } : c,
-        );
-      }
-      return [...prev, { cartKey: key, serviceId, quantity: 1 }];
-    });
-    setLastAddedServiceName(addedSvc?.name ?? 'Service');
-    setCartPopupVisible(true);
+    const applyAdd = (replaceExisting = false) => {
+      setCart((prev) => {
+        if (replaceExisting) {
+          return [{ cartKey: key, itemType: 'service', serviceId, quantity: 1 }];
+        }
+        const existing = prev.find((c) => c.cartKey === key);
+        if (existing) {
+          return prev.map((c) =>
+            c.cartKey === key ? { ...c, quantity: c.quantity + 1 } : c,
+          );
+        }
+        return [...prev, { cartKey: key, itemType: 'service', serviceId, quantity: 1 }];
+      });
+      setLastAddedServiceName(addedSvc?.name ?? 'Service');
+      setCartPopupVisible(true);
 
-    if (openAddonsPrompt && addedSvc && addedSvc.priceList.length > 0) {
-      setAddonsServiceId(addedSvc.id);
+      if (openAddonsPrompt && addedSvc && addedSvc.priceList.length > 0) {
+        setAddonsServiceId(addedSvc.id);
+      }
+    };
+
+    if (hasProductInCart) {
+      setCartConflictPrompt({
+        incomingType: 'service',
+        incomingName: addedSvc?.name ?? 'Home Service',
+        onConfirmReplace: () => {
+          applyAdd(true);
+          setCartConflictPrompt(null);
+        },
+      });
+      return;
     }
+
+    applyAdd(false);
+  };
+
+  const handleAddProductToCart = (productId: string, variantId?: string) => {
+    const addedProd = storeData.products.find((p) => p.id === productId);
+    const addedVariant =
+      variantId && addedProd?.variants?.length
+        ? addedProd.variants.find((v) => v.id === variantId)
+        : undefined;
+    const key = getProductCartKey(productId, variantId);
+    const productLabel = addedProd
+      ? addedVariant
+        ? `${addedProd.name} (${addedVariant.label})`
+        : addedProd.name
+      : 'Product';
+
+    const applyAdd = (replaceExisting = false) => {
+      setCart((prev) => {
+        if (replaceExisting) {
+          return [
+            {
+              cartKey: key,
+              itemType: 'product',
+              productId,
+              ...(variantId ? { variantId } : {}),
+              quantity: 1,
+            },
+          ];
+        }
+        const existing = prev.find((c) => c.cartKey === key);
+        if (existing) {
+          return prev.map((c) =>
+            c.cartKey === key ? { ...c, quantity: c.quantity + 1 } : c,
+          );
+        }
+        return [
+          ...prev,
+          {
+            cartKey: key,
+            itemType: 'product',
+            productId,
+            ...(variantId ? { variantId } : {}),
+            quantity: 1,
+          },
+        ];
+      });
+      setLastAddedServiceName(productLabel);
+      setCartPopupVisible(true);
+    };
+
+    if (hasServiceInCart) {
+      setCartConflictPrompt({
+        incomingType: 'product',
+        incomingName: productLabel,
+        onConfirmReplace: () => {
+          applyAdd(true);
+          setCartConflictPrompt(null);
+        },
+      });
+      return;
+    }
+
+    applyAdd(false);
   };
 
   const handleAddSubItemToCart = (serviceId: string, priceListItemId: string) => {
     const parentSvc = storeData.services.find((s) => s.id === serviceId);
     const subItem = parentSvc?.priceList.find((p) => p.id === priceListItemId);
     const key = getCartKey(serviceId, priceListItemId);
-    setCart((prev) => {
-      const existing = prev.find((c) => c.cartKey === key);
-      if (existing) {
-        return prev.map((c) =>
-          c.cartKey === key ? { ...c, quantity: c.quantity + 1 } : c,
-        );
-      }
-      return [...prev, { cartKey: key, serviceId, priceListItemId, quantity: 1 }];
-    });
-    setLastAddedServiceName(subItem?.name ?? parentSvc?.name ?? 'Service');
-    setCartPopupVisible(true);
+    const itemLabel = subItem?.name ?? parentSvc?.name ?? 'Service';
+
+    const applyAdd = (replaceExisting = false) => {
+      setCart((prev) => {
+        if (replaceExisting) {
+          return [{ cartKey: key, itemType: 'service', serviceId, priceListItemId, quantity: 1 }];
+        }
+        const existing = prev.find((c) => c.cartKey === key);
+        if (existing) {
+          return prev.map((c) =>
+            c.cartKey === key ? { ...c, quantity: c.quantity + 1 } : c,
+          );
+        }
+        return [...prev, { cartKey: key, itemType: 'service', serviceId, priceListItemId, quantity: 1 }];
+      });
+      setLastAddedServiceName(itemLabel);
+      setCartPopupVisible(true);
+    };
+
+    if (hasProductInCart) {
+      setCartConflictPrompt({
+        incomingType: 'service',
+        incomingName: itemLabel,
+        onConfirmReplace: () => {
+          applyAdd(true);
+          setCartConflictPrompt(null);
+        },
+      });
+      return;
+    }
+
+    applyAdd(false);
   };
 
   const handleUpdateCartQty = (cartKey: string, delta: number) => {
@@ -428,12 +616,29 @@ export default function App() {
     );
     if (delta > 0) {
       const entry = cart.find((c) => c.cartKey === cartKey);
-      const svc = entry ? storeData.services.find((s) => s.id === entry.serviceId) : undefined;
-      const subItem =
-        entry?.priceListItemId && svc
-          ? svc.priceList.find((p) => p.id === entry.priceListItemId)
+      if (entry?.itemType === 'product' && entry.productId) {
+        const prod = storeData.products.find((p) => p.id === entry.productId);
+        const variant =
+          entry.variantId && prod?.variants?.length
+            ? prod.variants.find((v) => v.id === entry.variantId)
+            : undefined;
+        setLastAddedServiceName(
+          prod
+            ? variant
+              ? `${prod.name} (${variant.label})`
+              : prod.name
+            : 'Product',
+        );
+      } else {
+        const svc = entry?.serviceId
+          ? storeData.services.find((s) => s.id === entry.serviceId)
           : undefined;
-      setLastAddedServiceName(subItem?.name ?? svc?.name ?? 'Service');
+        const subItem =
+          entry?.priceListItemId && svc
+            ? svc.priceList.find((p) => p.id === entry.priceListItemId)
+            : undefined;
+        setLastAddedServiceName(subItem?.name ?? svc?.name ?? 'Service');
+      }
       setCartPopupVisible(true);
     }
   };
@@ -740,6 +945,18 @@ export default function App() {
           onSelectCategory={(cat) => setModalCategory(cat || 'All')}
         />
 
+        {/* Shop Products & Essentials (Below In the Spotlight) */}
+        <ProductsSection
+          products={storeData.products}
+          customCategories={storeData.settings.productCategories}
+          getProductQty={getProductQty}
+          onAddProduct={handleAddProductToCart}
+          onUpdateQty={handleUpdateCartQty}
+          onViewProduct={(prod, variantId) =>
+            setDetailProductState({ product: prod, variantId })
+          }
+        />
+
         {/* Search Results (shown only when actively searching by keyword) */}
         {searchQuery.trim() && (
           <section id="services" className="max-w-6xl mx-auto px-4 sm:px-6 py-8 sm:py-10 space-y-5">
@@ -912,6 +1129,7 @@ export default function App() {
         !lockModalOpen &&
         !modalCategory &&
         !detailService &&
+        !detailProduct &&
         !addonsService &&
         !customServiceModalOpen &&
         !igModalOpen &&
@@ -928,6 +1146,7 @@ export default function App() {
         !lockModalOpen &&
         !modalCategory &&
         !detailService &&
+        !detailProduct &&
         !addonsService &&
         !customServiceModalOpen &&
         !igModalOpen &&
@@ -951,6 +1170,7 @@ export default function App() {
           !lockModalOpen &&
           !modalCategory &&
           !detailService &&
+          !detailProduct &&
           !addonsService &&
           !customServiceModalOpen &&
           !igModalOpen && (
@@ -972,7 +1192,7 @@ export default function App() {
                     {lastAddedServiceName ? `${lastAddedServiceName} added` : 'Added to Cart'}
                   </p>
                   <p className="text-sm font-bold text-white tabular-nums truncate">
-                    {totalCartItems} {totalCartItems === 1 ? 'Service' : 'Services'} · ₹{cartBill.grandTotal}
+                    {totalCartItems} {totalCartItems === 1 ? 'Item' : 'Items'} · ₹{cartBill.grandTotal}
                   </p>
                 </div>
               </div>
@@ -1060,11 +1280,23 @@ export default function App() {
         onOpenCart={() => setCartOpen(true)}
       />
 
+      {/* Product Detail Modal */}
+      <ProductDetailModal
+        product={detailProduct}
+        initialVariantId={detailProductState?.variantId}
+        getProductQty={getProductQty}
+        onClose={() => setDetailProductState(null)}
+        onAdd={handleAddProductToCart}
+        onUpdateQty={handleUpdateCartQty}
+        onOpenCart={() => setCartOpen(true)}
+      />
+
       {/* Slide-over Cart & WhatsApp Checkout Drawer */}
       <CartDrawer
         open={cartOpen}
         cart={cart}
         services={storeData.services}
+        products={storeData.products}
         coupons={storeData.coupons}
         settings={storeData.settings}
         onClose={() => setCartOpen(false)}
@@ -1137,6 +1369,67 @@ export default function App() {
           setAdminPanelOpen(false);
         }}
       />
+
+      {/* Separate Service vs Product Cart Conflict Modal */}
+      {cartConflictPrompt && (
+        <div
+          className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/55 backdrop-blur-[2px]"
+          onClick={() => setCartConflictPrompt(null)}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Separate cart notice"
+        >
+          <div
+            className="bg-white border border-zinc-200 rounded-2xl w-full max-w-md p-6 shadow-2xl space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="font-display text-base font-bold text-zinc-900">
+                  Services &amp; Products are Booked Separately
+                </h3>
+                <p className="text-xs text-zinc-500 mt-1 leading-relaxed">
+                  {cartConflictPrompt.incomingType === 'product'
+                    ? 'Your cart currently has Home Services. Services and Shop Products cannot be combined in the same order.'
+                    : 'Your cart currently has Shop Products. Services and Shop Products cannot be combined in the same order.'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCartConflictPrompt(null)}
+                aria-label="Close notice"
+                className="p-1 text-zinc-400 hover:text-zinc-900 rounded-lg cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="bg-zinc-50 border border-zinc-200 rounded-xl p-3 text-xs text-zinc-700">
+              To add <strong className="text-zinc-900">{cartConflictPrompt.incomingName}</strong>, either checkout your current cart first or clear it to start a new order.
+            </div>
+
+            <div className="flex flex-col sm:flex-row gap-2.5 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setCartConflictPrompt(null);
+                  setCartOpen(true);
+                }}
+                className="flex-1 px-4 py-2.5 text-xs font-semibold text-zinc-800 bg-zinc-100 hover:bg-zinc-200 rounded-xl cursor-pointer"
+              >
+                Open Current Cart
+              </button>
+              <button
+                type="button"
+                onClick={cartConflictPrompt.onConfirmReplace}
+                className="flex-1 px-4 py-2.5 text-xs font-semibold text-white bg-[#0F766E] hover:bg-[#0D5F58] rounded-xl cursor-pointer"
+              >
+                Clear Cart &amp; Add This
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

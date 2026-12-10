@@ -54,6 +54,12 @@ export function Header({ totalCartItems, onOpenCart, onSelectCategory }: HeaderP
           >
             Cleaning
           </button>
+          <a
+            href="#products"
+            className="hover:text-zinc-900 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0"
+          >
+            Products
+          </a>
         </nav>
 
         <div className="flex items-center shrink-0">

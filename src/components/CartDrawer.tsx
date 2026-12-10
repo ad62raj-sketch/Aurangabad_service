@@ -14,8 +14,10 @@ import {
 import type {
   BookingPaymentInfo,
   CartEntry,
+  CouponAppliesTo,
   CouponItem,
   CustomerBookingDetails,
+  ProductItem,
   ServiceItem,
   StoreSettings,
 } from '../types.ts';
@@ -30,6 +32,7 @@ interface CartDrawerProps {
   open: boolean;
   cart: CartEntry[];
   services: ServiceItem[];
+  products: ProductItem[];
   coupons: CouponItem[];
   settings: StoreSettings;
   onClose: () => void;
@@ -133,6 +136,7 @@ export function CartDrawer({
   open,
   cart,
   services,
+  products,
   coupons,
   settings,
   onClose,
@@ -188,7 +192,26 @@ export function CartDrawer({
 
   const detailedItems = cart
     .map((entry) => {
-      const service = services.find((s) => s.id === entry.serviceId);
+      if (entry.itemType === 'product' && entry.productId) {
+        const product = products.find((p) => p.id === entry.productId);
+        if (!product) return null;
+        const variant =
+          entry.variantId && product.variants?.length
+            ? product.variants.find((v) => v.id === entry.variantId)
+            : undefined;
+        const sizeLabel = variant?.label || product.unit;
+        return {
+          cartKey: entry.cartKey,
+          quantity: entry.quantity,
+          image: product.image,
+          title: variant ? `${product.name} (${variant.label})` : product.name,
+          subtitle: `${product.category}${sizeLabel ? ` · ${sizeLabel}` : ''} · Delivery: As per distance`,
+          unitPrice: variant ? variant.discountPrice : product.discountPrice,
+          unitOriginalPrice: variant ? variant.originalPrice : product.originalPrice,
+          isProduct: true,
+        };
+      }
+      const service = entry.serviceId ? services.find((s) => s.id === entry.serviceId) : undefined;
       if (!service) return null;
       if (entry.priceListItemId) {
         const subItem = service.priceList.find((p) => p.id === entry.priceListItemId);
@@ -196,40 +219,60 @@ export function CartDrawer({
         return {
           cartKey: entry.cartKey,
           quantity: entry.quantity,
-          service,
+          image: service.image,
           title: subItem.name,
           subtitle: `${service.name} (${service.category}) · Rate Card`,
           unitPrice: subItem.price,
           unitOriginalPrice: subItem.price,
+          isProduct: false,
         };
       }
       return {
         cartKey: entry.cartKey,
         quantity: entry.quantity,
-        service,
+        image: service.image,
         title: service.name,
         subtitle: `${service.category} · ${
           service.visitingCharge > 0 ? `Visit ₹${service.visitingCharge}` : 'Free Visit'
         }`,
         unitPrice: service.discountPrice,
         unitOriginalPrice: service.originalPrice,
+        isProduct: false,
       };
     })
     .filter((item): item is NonNullable<typeof item> => item !== null);
 
-  const activeCoupons = coupons.filter((c) => c.active && c.discountAmount > 0);
+  const hasServices = detailedItems.some((i) => !i.isProduct);
+  const hasProducts = detailedItems.some((i) => i.isProduct);
+  const cartCouponScope: CouponAppliesTo = hasProducts && !hasServices ? 'product' : 'service';
+
+  const allActiveCoupons = coupons.filter((c) => c.active && c.discountAmount > 0);
+  const activeCoupons = allActiveCoupons.filter(
+    (c) => (c.appliesTo === 'product' ? 'product' : 'service') === cartCouponScope,
+  );
   const appliedCoupon =
     selectedCouponId !== null
       ? activeCoupons.find((c) => c.id === selectedCouponId) ?? null
       : null;
 
-  const bill = calculateBillSummary(cart, services, settings, appliedCoupon);
+  useEffect(() => {
+    if (
+      selectedCouponId !== null &&
+      !activeCoupons.some((c) => c.id === selectedCouponId)
+    ) {
+      setSelectedCouponId(null);
+      setCouponCodeInput('');
+      setCouponError('');
+    }
+  }, [selectedCouponId, activeCoupons]);
+
+  const bill = calculateBillSummary(cart, services, settings, appliedCoupon, products);
 
   const applyCouponRecord = (coupon: CouponItem) => {
     setCouponError('');
     setSelectedCouponId(coupon.id);
     setCouponCodeInput(coupon.code);
-    const updatedBill = calculateBillSummary(cart, services, settings, coupon);
+    const updatedBill = calculateBillSummary(cart, services, settings, coupon, products);
     if (updatedBill.couponDiscount > 0) {
       onCouponApplied(coupon.code, updatedBill.couponDiscount);
     }
@@ -243,6 +286,17 @@ export function CartDrawer({
     }
     const match = activeCoupons.find((c) => c.code.trim().toUpperCase() === query);
     if (!match) {
+      const otherScopeMatch = allActiveCoupons.find(
+        (c) => c.code.trim().toUpperCase() === query,
+      );
+      if (otherScopeMatch) {
+        setCouponError(
+          otherScopeMatch.appliesTo === 'product'
+            ? 'This coupon is only valid for Shop Products, not Home Services.'
+            : 'This coupon is only valid for Home Services, not Shop Products.',
+        );
+        return;
+      }
       setCouponError('Coupon code is invalid or currently inactive.');
       return;
     }
@@ -286,7 +340,7 @@ export function CartDrawer({
     setFormError('');
 
     if (detailedItems.length === 0) {
-      setFormError('Please add at least one service to your cart before booking.');
+      setFormError('Please add at least one service or product to your cart before booking.');
       return;
     }
 
@@ -343,7 +397,7 @@ export function CartDrawer({
       }),
     }).catch(() => undefined);
 
-    const message = buildWhatsAppMessage(cart, services, customer, bill, payment);
+    const message = buildWhatsAppMessage(cart, services, customer, bill, payment, products);
     const whatsappUrl = buildWhatsAppUrl(settings.whatsappNumber, message);
     const bookingObj = { message, whatsappUrl, payment };
     const launchedAt = Date.now();
@@ -460,7 +514,7 @@ export function CartDrawer({
           <div className="flex items-center gap-2.5">
             <ShoppingBag className="w-5 h-5 text-zinc-900" />
             <h2 className="font-display text-lg font-bold text-zinc-900">
-              {checkoutStep === 'confirmed' ? 'WhatsApp Booking' : 'Your Service Cart'}
+              {checkoutStep === 'confirmed' ? 'WhatsApp Booking' : 'Your Cart'}
             </h2>
           </div>
           <button
@@ -564,28 +618,28 @@ export function CartDrawer({
               </div>
               <h3 className="font-display font-semibold text-zinc-900">Your cart is empty</h3>
               <p className="text-sm text-zinc-500 max-w-xs mx-auto">
-                Select any plumbing, electrical, or home cleaning service to add it to your booking.
+                Select any home service or plumber, electrician &amp; beautician product to add it to your cart.
               </p>
               <button
                 type="button"
                 onClick={onClose}
                 className="inline-flex items-center px-4 py-2 text-sm font-semibold text-white bg-[#18181B] rounded-lg hover:bg-[#0F766E] transition-colors cursor-pointer mt-2"
               >
-                Browse Services
+                Browse Services &amp; Products
               </button>
             </div>
           ) : (
             <div className="space-y-6">
               <div className="space-y-3">
                 {detailedItems.map(
-                  ({ cartKey, service, quantity, title, subtitle, unitPrice, unitOriginalPrice }) => (
+                  ({ cartKey, image, quantity, title, subtitle, unitPrice, unitOriginalPrice }) => (
                     <div
                       key={cartKey}
                       className="flex gap-3.5 p-3 border border-zinc-200 rounded-xl bg-white"
                     >
                       <div className="w-20 h-16 rounded-lg overflow-hidden bg-zinc-100 shrink-0">
                         <ResilientImage
-                          src={service.image}
+                          src={image}
                           alt={title}
                           className="w-full h-full object-cover"
                         />
@@ -649,7 +703,9 @@ export function CartDrawer({
                   <div className="flex items-center gap-2">
                     <Tag className="w-4 h-4 text-[#0F766E]" />
                     <h3 className="font-display text-sm font-bold text-zinc-900">
-                      Apply Coupon
+                      {cartCouponScope === 'product'
+                        ? 'Apply Product Discount Coupon'
+                        : 'Apply Service Discount Coupon'}
                     </h3>
                   </div>
                   {appliedCoupon && (
@@ -663,10 +719,12 @@ export function CartDrawer({
                   )}
                 </div>
 
-                {activeCoupons.length > 0 && (
+                {activeCoupons.length > 0 ? (
                   <div className="space-y-1.5">
                     <p className="text-[11px] font-medium text-zinc-600">
-                      Select an offer coupon:
+                      {cartCouponScope === 'product'
+                        ? 'Available product coupons:'
+                        : 'Available service coupons:'}
                     </p>
                     <div className="flex flex-wrap gap-2">
                       {activeCoupons.map((coupon) => {
@@ -694,6 +752,12 @@ export function CartDrawer({
                       })}
                     </div>
                   </div>
+                ) : (
+                  <p className="text-[11px] text-zinc-500">
+                    {cartCouponScope === 'product'
+                      ? 'No product discount coupons active right now.'
+                      : 'No service discount coupons active right now.'}
+                  </p>
                 )}
 
                 <div className="flex items-center gap-2">
@@ -733,16 +797,46 @@ export function CartDrawer({
 
               {/* Bill Summary */}
               <div className="border border-zinc-200 rounded-xl p-4 bg-zinc-50 space-y-2 text-sm">
-                <div className="flex justify-between text-zinc-600">
-                  <span>Services Total</span>
-                  <span className="font-mono tabular-nums text-zinc-900">₹{bill.itemsSubtotal}</span>
-                </div>
-                <div className="flex justify-between text-zinc-600">
-                  <span>Visiting Charge</span>
-                  <span className="font-mono tabular-nums text-zinc-900">
-                    {bill.visitingCharge > 0 ? `₹${bill.visitingCharge}` : 'Free'}
-                  </span>
-                </div>
+                {bill.servicesSubtotal > 0 && (
+                  <>
+                    <div className="flex justify-between text-zinc-600">
+                      <span>Services Total</span>
+                      <span className="font-mono tabular-nums text-zinc-900">₹{bill.servicesSubtotal}</span>
+                    </div>
+                    <div className="flex justify-between text-zinc-600">
+                      <span>Visiting Charge</span>
+                      <span className="font-mono tabular-nums text-zinc-900">
+                        {bill.visitingCharge > 0 ? `₹{bill.visitingCharge}` : 'Free'}
+                      </span>
+                    </div>
+                  </>
+                )}
+                {bill.productsSubtotal > 0 && (
+                  <>
+                    <div className="flex justify-between text-zinc-600">
+                      <span>Products Total</span>
+                      <span className="font-mono tabular-nums text-zinc-900">₹{bill.productsSubtotal}</span>
+                    </div>
+                    <div className="flex justify-between items-start gap-3 text-zinc-600">
+                      <span className="shrink-0">Delivery Charge</span>
+                      <div className="text-right">
+                        <span className="font-semibold text-amber-800 text-xs sm:text-sm block">
+                          {bill.deliveryCharge > 0
+                            ? `₹${bill.deliveryCharge} + According to distance — Contact the Owner`
+                            : 'According to distance — Contact the Owner'}
+                        </span>
+                        <a
+                          href={`https://wa.me/91${settings.whatsappNumber.replace(/\D/g, '').slice(-10)}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="text-[11px] font-semibold text-[#0F766E] hover:underline"
+                        >
+                          WhatsApp Owner ({settings.whatsappNumber})
+                        </a>
+                      </div>
+                    </div>
+                  </>
+                )}
                 {bill.couponDiscount > 0 && bill.couponCode && (
                   <div className="flex justify-between text-[#0F766E] font-semibold">
                     <span>Coupon ({bill.couponCode})</span>
@@ -763,7 +857,9 @@ export function CartDrawer({
 
               <form onSubmit={handleBookWithCashAndOpenWhatsApp} className="space-y-4">
                 <h3 className="font-display text-sm font-bold text-zinc-900">
-                  Your Details for Technician Visit
+                  {hasProducts && !hasServices
+                    ? 'Your Delivery Details'
+                    : 'Your Details for Visit / Delivery'}
                 </h3>
 
                 {formError && (
@@ -885,10 +981,10 @@ export function CartDrawer({
                       </div>
                       <div className="min-w-0">
                         <p className="font-display text-sm font-bold text-zinc-900">
-                          Cash on Service
+                          {hasProducts && !hasServices ? 'Cash on Delivery' : 'Cash on Service / Delivery'}
                         </p>
                         <p className="text-xs text-zinc-600 mt-0.5">
-                          Pay <strong className="font-mono text-zinc-900">₹{bill.grandTotal}</strong> cash after work is done
+                          Pay <strong className="font-mono text-zinc-900">₹{bill.grandTotal}</strong> cash {hasProducts && !hasServices ? 'on delivery' : 'after work is done'}
                         </p>
                       </div>
                     </div>
@@ -902,7 +998,11 @@ export function CartDrawer({
                   type="submit"
                   className="w-full py-3.5 px-5 text-sm font-semibold text-white bg-[#0F766E] hover:bg-[#0D5F58] rounded-xl transition-colors cursor-pointer flex items-center justify-center gap-2 shadow-sm"
                 >
-                  <span>Book Service (Cash) &amp; Send on WhatsApp</span>
+                  <span>
+                    {hasProducts && !hasServices
+                      ? 'Place Cash Order & Send on WhatsApp'
+                      : 'Book (Cash) & Send on WhatsApp'}
+                  </span>
                   <ExternalLink className="w-4 h-4" />
                 </button>
                 <p className="text-xs text-center text-zinc-500">

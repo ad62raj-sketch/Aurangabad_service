@@ -4,15 +4,19 @@ import type {
   CouponItem,
   CustomServiceBookingDetails,
   CustomerBookingDetails,
+  ProductItem,
   ServiceItem,
   StoreSettings,
 } from '../types.ts';
 
 export interface BillSummary {
+  servicesSubtotal: number;
+  productsSubtotal: number;
   itemsSubtotal: number;
   originalSubtotal: number;
   totalSavings: number;
   visitingCharge: number;
+  deliveryCharge: number;
   couponCode?: string;
   couponDiscount: number;
   grandTotal: number;
@@ -22,29 +26,57 @@ export function getCartKey(serviceId: string, priceListItemId?: string): string 
   return priceListItemId ? `${serviceId}::${priceListItemId}` : serviceId;
 }
 
+export function getProductCartKey(productId: string, variantId?: string): string {
+  return variantId ? `product::${productId}::${variantId}` : `product::${productId}`;
+}
+
 export function calculateBillSummary(
   cart: CartEntry[],
   services: ServiceItem[],
   settings: StoreSettings,
   appliedCoupon?: CouponItem | null,
+  products: ProductItem[] = [],
 ): BillSummary {
-  let itemsSubtotal = 0;
+  let servicesSubtotal = 0;
+  let productsSubtotal = 0;
   let originalSubtotal = 0;
   let visitingCharge = 0;
+  let deliveryCharge = 0;
 
   const visitChargeByServiceId = new Map<string, number>();
 
   for (const entry of cart) {
+    if (entry.quantity <= 0) continue;
+
+    if (entry.itemType === 'product' && entry.productId) {
+      const prod = products.find((p) => p.id === entry.productId);
+      if (!prod) continue;
+      const variant =
+        entry.variantId && prod.variants?.length
+          ? prod.variants.find((v) => v.id === entry.variantId)
+          : undefined;
+      const sellPrice = variant ? variant.discountPrice : prod.discountPrice;
+      const origPrice = variant ? variant.originalPrice : prod.originalPrice;
+      productsSubtotal += sellPrice * entry.quantity;
+      originalSubtotal += Math.max(origPrice, sellPrice) * entry.quantity;
+      const prodDelivery = Math.max(0, Number(prod.deliveryCharge) || 0);
+      if (prodDelivery > deliveryCharge) {
+        deliveryCharge = prodDelivery;
+      }
+      continue;
+    }
+
+    if (!entry.serviceId) continue;
     const svc = services.find((s) => s.id === entry.serviceId);
-    if (!svc || entry.quantity <= 0) continue;
+    if (!svc) continue;
 
     if (entry.priceListItemId) {
       const subItem = svc.priceList.find((p) => p.id === entry.priceListItemId);
       if (!subItem) continue;
-      itemsSubtotal += subItem.price * entry.quantity;
+      servicesSubtotal += subItem.price * entry.quantity;
       originalSubtotal += subItem.price * entry.quantity;
     } else {
-      itemsSubtotal += svc.discountPrice * entry.quantity;
+      servicesSubtotal += svc.discountPrice * entry.quantity;
       originalSubtotal += Math.max(svc.originalPrice, svc.discountPrice) * entry.quantity;
     }
 
@@ -61,20 +93,30 @@ export function calculateBillSummary(
       : visitCharges.reduce((acc, v) => acc + v, 0);
   }
 
-  const preCouponTotal = itemsSubtotal + visitingCharge;
+  const itemsSubtotal = servicesSubtotal + productsSubtotal;
+  const preCouponTotal = itemsSubtotal + visitingCharge + deliveryCharge;
+
+  const isProductCart = productsSubtotal > 0 && servicesSubtotal === 0;
+  const isServiceCart = servicesSubtotal > 0;
+  const couponTarget = appliedCoupon?.appliesTo === 'product' ? 'product' : 'service';
+  const couponMatchesCart =
+    Boolean(appliedCoupon && appliedCoupon.active && appliedCoupon.discountAmount > 0) &&
+    ((couponTarget === 'product' && isProductCart) || (couponTarget === 'service' && isServiceCart));
+
   const rawCouponDiscount =
-    appliedCoupon && appliedCoupon.active && appliedCoupon.discountAmount > 0
-      ? appliedCoupon.discountAmount
-      : 0;
+    couponMatchesCart && appliedCoupon ? appliedCoupon.discountAmount : 0;
   const couponDiscount = Math.min(preCouponTotal, Math.max(0, rawCouponDiscount));
   const totalSavings = Math.max(0, originalSubtotal - itemsSubtotal) + couponDiscount;
   const grandTotal = Math.max(0, preCouponTotal - couponDiscount);
 
   return {
+    servicesSubtotal,
+    productsSubtotal,
     itemsSubtotal,
     originalSubtotal,
     totalSavings,
     visitingCharge,
+    deliveryCharge,
     ...(appliedCoupon && couponDiscount > 0 ? { couponCode: appliedCoupon.code } : {}),
     couponDiscount,
     grandTotal,
@@ -111,9 +153,67 @@ export function buildWhatsAppMessage(
   customer: CustomerBookingDetails,
   bill: BillSummary,
   payment?: BookingPaymentInfo,
+  products: ProductItem[] = [],
 ): string {
+  const serviceLines: string[] = [];
+  const productLines: string[] = [];
+
+  let svcCount = 0;
+  let prodCount = 0;
+
+  cart.forEach((entry) => {
+    if (entry.quantity <= 0) return;
+
+    if (entry.itemType === 'product' && entry.productId) {
+      const prod = products.find((p) => p.id === entry.productId);
+      if (!prod) return;
+      const variant =
+        entry.variantId && prod.variants?.length
+          ? prod.variants.find((v) => v.id === entry.variantId)
+          : undefined;
+      const sellPrice = variant ? variant.discountPrice : prod.discountPrice;
+      const origPrice = variant ? variant.originalPrice : prod.originalPrice;
+      prodCount += 1;
+      const lineTotal = sellPrice * entry.quantity;
+      const unitTag = variant?.label || prod.unit;
+      const unitDisplay = unitTag ? ` · ${unitTag}` : '';
+      productLines.push(
+        `${prodCount}. ${prod.name} (${prod.category}${unitDisplay}) x ${entry.quantity} — Rs.${lineTotal} (MRP Rs.${origPrice * entry.quantity})`,
+      );
+      return;
+    }
+
+    if (!entry.serviceId) return;
+    const svc = services.find((s) => s.id === entry.serviceId);
+    if (!svc) return;
+
+    if (entry.priceListItemId) {
+      const subItem = svc.priceList.find((p) => p.id === entry.priceListItemId);
+      if (!subItem) return;
+      svcCount += 1;
+      const lineTotal = subItem.price * entry.quantity;
+      serviceLines.push(
+        `${svcCount}. ${subItem.name} (${svc.name} · ${svc.category}) x ${entry.quantity} — Rs.${lineTotal}`,
+      );
+      return;
+    }
+
+    svcCount += 1;
+    const lineTotal = svc.discountPrice * entry.quantity;
+    serviceLines.push(
+      `${svcCount}. ${svc.name} (${svc.category}) x ${entry.quantity} — Rs.${lineTotal} (MRP Rs.${svc.originalPrice * entry.quantity})`,
+    );
+  });
+
+  const headerTitle =
+    productLines.length > 0 && serviceLines.length === 0
+      ? '*NEW PRODUCT ORDER — AURANGABAD SERVICE*'
+      : productLines.length > 0
+        ? '*NEW SERVICE & PRODUCT ORDER — AURANGABAD SERVICE*'
+        : '*NEW HOME SERVICE BOOKING — AURANGABAD SERVICE*';
+
   const lines: string[] = [
-    '*NEW HOME SERVICE BOOKING — AURANGABAD SERVICE*',
+    headerTitle,
     '',
     ...(payment ? [`*Order ID:* ${payment.orderId}`, ''] : []),
     '*Customer Details:*',
@@ -128,37 +228,31 @@ export function buildWhatsAppMessage(
     lines.push(`Notes: ${customer.notes.trim()}`);
   }
 
-  lines.push('', '*Booked Services:*');
+  if (serviceLines.length > 0) {
+    lines.push('', '*Booked Services:*', ...serviceLines);
+  }
 
-  let itemNumber = 0;
-  cart.forEach((entry) => {
-    const svc = services.find((s) => s.id === entry.serviceId);
-    if (!svc || entry.quantity <= 0) return;
+  if (productLines.length > 0) {
+    lines.push('', '*Ordered Products:*', ...productLines);
+  }
 
-    if (entry.priceListItemId) {
-      const subItem = svc.priceList.find((p) => p.id === entry.priceListItemId);
-      if (!subItem) return;
-      itemNumber += 1;
-      const lineTotal = subItem.price * entry.quantity;
-      lines.push(
-        `${itemNumber}. ${subItem.name} (${svc.name} · ${svc.category}) x ${entry.quantity} — Rs.${lineTotal}`,
-      );
-      return;
-    }
-
-    itemNumber += 1;
-    const lineTotal = svc.discountPrice * entry.quantity;
+  lines.push('', '*Bill Summary:*');
+  if (bill.servicesSubtotal > 0) {
+    lines.push(`Services Total: Rs.${bill.servicesSubtotal}`);
     lines.push(
-      `${itemNumber}. ${svc.name} (${svc.category}) x ${entry.quantity} — Rs.${lineTotal} (MRP Rs.${svc.originalPrice * entry.quantity})`,
+      `Visiting Charge: ${bill.visitingCharge > 0 ? `Rs.${bill.visitingCharge}` : 'Free'}`,
     );
-  });
-
-  lines.push(
-    '',
-    '*Bill Summary:*',
-    `Services Total: Rs.${bill.itemsSubtotal}`,
-    `Visiting Charge: ${bill.visitingCharge > 0 ? `Rs.${bill.visitingCharge}` : 'Free'}`,
-  );
+  }
+  if (bill.productsSubtotal > 0) {
+    lines.push(`Products Total: Rs.${bill.productsSubtotal}`);
+    lines.push(
+      `Delivery Charge: ${
+        bill.deliveryCharge > 0
+          ? `Rs.${bill.deliveryCharge} + According to distance — Contact the Owner`
+          : 'According to distance — Contact the Owner'
+      }`,
+    );
+  }
 
   if (bill.couponDiscount > 0 && bill.couponCode) {
     lines.push(`Coupon Applied (${bill.couponCode}): -Rs.${bill.couponDiscount}`);
@@ -170,11 +264,19 @@ export function buildWhatsAppMessage(
   );
 
   if (payment) {
+    const methodLabel =
+      productLines.length > 0 && serviceLines.length === 0
+        ? 'Cash on Delivery (Pay on Delivery)'
+        : 'Cash on Service';
+    const deliveryNote =
+      productLines.length > 0 && bill.deliveryCharge === 0
+        ? ' (+ Delivery charge as per distance)'
+        : '';
     lines.push(
       '',
       '*Payment Details:*',
-      'Payment Method: Cash on Service (Pay After Work Done)',
-      `Amount Payable on Visit: Rs.${payment.amount}`,
+      `Payment Method: ${methodLabel}`,
+      `Amount Payable in Cash: Rs.${payment.amount}${deliveryNote}`,
     );
   }
 

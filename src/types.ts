@@ -17,6 +17,28 @@ export interface ServiceItem {
   priceList: PriceListItem[];
 }
 
+export interface ProductVariant {
+  id: string;
+  label: string;
+  originalPrice: number;
+  discountPrice: number;
+}
+
+export interface ProductItem {
+  id: string;
+  name: string;
+  category: string;
+  description: string;
+  unit: string;
+  image: string;
+  originalPrice: number;
+  discountPrice: number;
+  deliveryCharge?: number;
+  inStock: boolean;
+  active: boolean;
+  variants?: ProductVariant[];
+}
+
 export interface PosterItem {
   id: string;
   title: string;
@@ -49,10 +71,13 @@ export interface CategoryTileItem {
   active: boolean;
 }
 
+export type CouponAppliesTo = 'service' | 'product';
+
 export interface CouponItem {
   id: string;
   code: string;
   discountAmount: number;
+  appliesTo?: CouponAppliesTo;
   active: boolean;
 }
 
@@ -66,10 +91,13 @@ export interface StoreSettings {
   upiAccountNumber?: string;
   upiQrImage?: string;
   seededDefaults?: boolean;
+  seededProducts?: boolean;
+  productCategories?: string[];
 }
 
 export interface StoreData {
   services: ServiceItem[];
+  products: ProductItem[];
   posters: PosterItem[];
   spotlights: SpotlightItem[];
   categories: CategoryTileItem[];
@@ -79,7 +107,10 @@ export interface StoreData {
 
 export interface CartEntry {
   cartKey: string;
-  serviceId: string;
+  itemType?: 'service' | 'product';
+  serviceId?: string;
+  productId?: string;
+  variantId?: string;
   priceListItemId?: string;
   quantity: number;
 }

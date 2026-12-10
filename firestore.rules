@@ -124,12 +124,13 @@ service cloud.firestore {
           'id', 'code', 'discountAmount', 'active', 'createdAt', 'updatedAt'
         ]) &&
         data.keys().hasOnly([
-          'id', 'code', 'discountAmount', 'active', 'createdAt', 'updatedAt'
+          'id', 'code', 'discountAmount', 'appliesTo', 'active', 'createdAt', 'updatedAt'
         ]) &&
         data.id == couponId &&
         isValidId(data.id) &&
         data.code is string && data.code.size() >= 1 && data.code.size() <= 40 &&
         data.discountAmount is number && data.discountAmount >= 0 && data.discountAmount <= 100000 &&
+        (!('appliesTo' in data) || (data.appliesTo is string && data.appliesTo in ['service', 'product'])) &&
         data.active is bool &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
@@ -141,7 +142,8 @@ service cloud.firestore {
         ]) &&
         data.keys().hasOnly([
           'whatsappNumber', 'defaultVisitingCharge', 'singleVisitFeePerOrder',
-          'upiId', 'upiAccountNumber', 'upiQrImage', 'seededDefaults', 'updatedAt'
+          'upiId', 'upiAccountNumber', 'upiQrImage', 'seededDefaults', 'seededProducts',
+          'productCategories', 'updatedAt'
         ]) &&
         data.whatsappNumber is string &&
         data.whatsappNumber.size() >= 10 &&
@@ -155,6 +157,56 @@ service cloud.firestore {
         (!('upiAccountNumber' in data) || (data.upiAccountNumber is string && data.upiAccountNumber.size() <= 20)) &&
         (!('upiQrImage' in data) || (data.upiQrImage is string && data.upiQrImage.size() <= 300000)) &&
         (!('seededDefaults' in data) || data.seededDefaults is bool) &&
+        (!('seededProducts' in data) || data.seededProducts is bool) &&
+        (!('productCategories' in data) || (
+          data.productCategories is list &&
+          data.productCategories.size() <= 30 &&
+          (data.productCategories.size() == 0 || (
+            data.productCategories[0] is string &&
+            data.productCategories[0].size() >= 1 &&
+            data.productCategories[0].size() <= 60
+          ))
+        )) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidProductVariant(v) {
+      return v is map &&
+        v.keys().hasAll(['id', 'label', 'originalPrice', 'discountPrice']) &&
+        v.keys().hasOnly(['id', 'label', 'originalPrice', 'discountPrice']) &&
+        v.id is string && v.id.size() >= 1 && v.id.size() <= 128 &&
+        v.label is string && v.label.size() >= 1 && v.label.size() <= 60 &&
+        v.originalPrice is number && v.originalPrice >= 0 && v.originalPrice <= 1000000 &&
+        v.discountPrice is number && v.discountPrice >= 0 && v.discountPrice <= 1000000;
+    }
+
+    function isValidProduct(data, productId) {
+      return data.keys().hasAll([
+          'id', 'name', 'category', 'description', 'unit', 'image',
+          'originalPrice', 'discountPrice', 'inStock', 'active', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'name', 'category', 'description', 'unit', 'image',
+          'originalPrice', 'discountPrice', 'deliveryCharge', 'inStock', 'active', 'variants', 'createdAt', 'updatedAt'
+        ]) &&
+        data.id == productId &&
+        isValidId(data.id) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 140 &&
+        data.category is string && data.category.size() >= 1 && data.category.size() <= 60 &&
+        data.description is string && data.description.size() <= 600 &&
+        data.unit is string && data.unit.size() <= 40 &&
+        data.image is string && data.image.size() <= 300000 &&
+        data.originalPrice is number && data.originalPrice >= 0 && data.originalPrice <= 1000000 &&
+        data.discountPrice is number && data.discountPrice >= 0 && data.discountPrice <= 1000000 &&
+        (!('deliveryCharge' in data) || (data.deliveryCharge is number && data.deliveryCharge >= 0 && data.deliveryCharge <= 100000)) &&
+        data.inStock is bool &&
+        data.active is bool &&
+        (!('variants' in data) || (
+          data.variants is list &&
+          data.variants.size() <= 20 &&
+          (data.variants.size() == 0 || isValidProductVariant(data.variants[0]))
+        )) &&
+        data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
 
@@ -193,6 +245,26 @@ service cloud.firestore {
           'duration', 'priceList', 'updatedAt'
         ]);
       allow delete: if isValidId(serviceId);
+    }
+
+    // Storefront physical products catalog (Plumber, Electrician, Beautician)
+    match /products/{productId} {
+      allow get: if isValidId(productId);
+      allow list: if true;
+      allow create: if isValidId(productId) &&
+        isValidProduct(incoming(), productId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(productId) &&
+        isValidProduct(incoming(), productId) &&
+        incoming().id == existing().id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'category', 'description', 'unit', 'image',
+          'originalPrice', 'discountPrice', 'deliveryCharge', 'inStock', 'active', 'variants', 'updatedAt'
+        ]);
+      allow delete: if isValidId(productId);
     }
 
     // Promotional Offer Posters (schema & timestamp enforced)
@@ -268,7 +340,7 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
         incoming().diff(existing()).affectedKeys().hasOnly([
-          'code', 'discountAmount', 'active', 'updatedAt'
+          'code', 'discountAmount', 'appliesTo', 'active', 'updatedAt'
         ]);
       allow delete: if isValidId(couponId);
     }
@@ -285,7 +357,8 @@ service cloud.firestore {
         incoming().updatedAt == request.time &&
         incoming().diff(existing()).affectedKeys().hasOnly([
           'whatsappNumber', 'defaultVisitingCharge', 'singleVisitFeePerOrder',
-          'upiId', 'upiAccountNumber', 'upiQrImage', 'seededDefaults', 'updatedAt'
+          'upiId', 'upiAccountNumber', 'upiQrImage', 'seededDefaults', 'seededProducts',
+          'productCategories', 'updatedAt'
         ]);
       allow delete: if false;
     }

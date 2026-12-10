@@ -16,27 +16,35 @@ import {
   deleteCategoryTileInDb,
   deleteCouponInDb,
   deletePosterInDb,
+  deleteProductInDb,
   deleteServiceInDb,
   deleteSpotlightInDb,
+  saveProductCategoriesInDb,
   saveSettingsInDb,
   seedInitialStoreToDb,
+  seedStarterProductsOnceInDb,
   upsertCategoryTileInDb,
   upsertCouponInDb,
   upsertPosterInDb,
+  upsertProductInDb,
   upsertServiceInDb,
   upsertSpotlightInDb,
 } from '../services/firestoreStore.ts';
 import type {
   BookingOrderRecord,
   CategoryTileItem,
+  CouponAppliesTo,
   CouponItem,
   PosterItem,
   PriceListItem,
+  ProductItem,
+  ProductVariant,
   ServiceItem,
   SpotlightItem,
   StoreData,
 } from '../types.ts';
 import { resizeImageFileToDataUrl } from '../utils/imageUpload.ts';
+import { CORE_PRODUCT_CATEGORIES } from './ProductsSection.tsx';
 import { ResilientImage } from './ResilientImage.tsx';
 
 interface AdminPanelProps {
@@ -49,6 +57,7 @@ interface AdminPanelProps {
 
 type AdminTab =
   | 'services'
+  | 'products'
   | 'categories'
   | 'posters'
   | 'spotlights'
@@ -57,6 +66,23 @@ type AdminTab =
   | 'settings';
 
 const DEFAULT_CATEGORIES = ['Plumbing', 'Electric', 'Cleaning', 'AC & Appliance'];
+
+function createEmptyProduct(): ProductItem {
+  return {
+    id: `prod-${Date.now()}`,
+    name: '',
+    category: 'Plumber Products',
+    description: '',
+    unit: '1 Pc',
+    image: '/src/assets/images/product_plumbing_faucet_1796912012439.jpg',
+    originalPrice: 499,
+    discountPrice: 349,
+    deliveryCharge: 0,
+    inStock: true,
+    active: true,
+    variants: [],
+  };
+}
 
 function createEmptyService(defaultVisitCharge: number): ServiceItem {
   return {
@@ -111,11 +137,12 @@ function createEmptyCategoryTile(nextOrder: number): CategoryTileItem {
   };
 }
 
-function createEmptyCoupon(): CouponItem {
+function createEmptyCoupon(appliesTo: CouponAppliesTo = 'service'): CouponItem {
   return {
     id: `coupon-${Date.now()}`,
     code: '',
     discountAmount: 50,
+    appliesTo,
     active: true,
   };
 }
@@ -131,6 +158,12 @@ export function AdminPanel({
   const [editingService, setEditingService] = useState<ServiceItem | null>(null);
   const [isNewService, setIsNewService] = useState(false);
 
+  const [editingProduct, setEditingProduct] = useState<ProductItem | null>(null);
+  const [isNewProduct, setIsNewProduct] = useState(false);
+  const [productCategoryFilter, setProductCategoryFilter] = useState<string>('All');
+  const [newCategoryName, setNewCategoryName] = useState('');
+  const [addingCategoryOpen, setAddingCategoryOpen] = useState(false);
+
   const [editingCategory, setEditingCategory] = useState<CategoryTileItem | null>(null);
   const [isNewCategory, setIsNewCategory] = useState(false);
 
@@ -142,6 +175,7 @@ export function AdminPanel({
 
   const [editingCoupon, setEditingCoupon] = useState<CouponItem | null>(null);
   const [isNewCoupon, setIsNewCoupon] = useState(false);
+  const [couponScopeFilter, setCouponScopeFilter] = useState<'All' | CouponAppliesTo>('All');
 
   const [settingsDraft, setSettingsDraft] = useState(storeData.settings);
   const [bookings, setBookings] = useState<BookingOrderRecord[]>([]);
@@ -193,6 +227,8 @@ export function AdminPanel({
     try {
       if (!dbInitialized) {
         await seedInitialStoreToDb(storeData, { skipId: skipIdOnFirstSeed });
+      } else if (storeData.settings.seededProducts !== true) {
+        await seedStarterProductsOnceInDb(storeData.products, { skipId: skipIdOnFirstSeed });
       }
       await action();
       notify('success', successText);
@@ -289,6 +325,196 @@ export function AdminPanel({
       () => deleteServiceInDb(serviceId),
       'Service deleted from Firestore.',
       serviceId,
+    );
+  };
+
+  // --- Product Form Handlers (/products) ---
+  const allProductCategories = Array.from(
+    new Set([
+      ...CORE_PRODUCT_CATEGORIES,
+      ...(storeData.settings.productCategories ?? []),
+      ...storeData.products.map((p) => p.category.trim()).filter(Boolean),
+    ]),
+  );
+
+  const handleAddNewProductCategory = async (applyToEditingProduct = false) => {
+    const trimmed = newCategoryName.trim().slice(0, 60);
+    if (!trimmed) {
+      notify('error', 'Please enter a category name.');
+      return;
+    }
+
+    const exists = allProductCategories.some(
+      (c) => c.toLowerCase() === trimmed.toLowerCase(),
+    );
+    const updatedList = exists ? allProductCategories : [...allProductCategories, trimmed];
+
+    const ok = await ensureInitializedThenRun(
+      () => saveProductCategoriesInDb(updatedList, storeData.settings),
+      `Category "${trimmed}" added to Firestore.`,
+    );
+
+    if (ok) {
+      if (applyToEditingProduct && editingProduct) {
+        setEditingProduct({ ...editingProduct, category: trimmed });
+      } else {
+        setProductCategoryFilter(trimmed);
+      }
+      setNewCategoryName('');
+      setAddingCategoryOpen(false);
+    }
+  };
+
+  const handleProductImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file || !editingProduct) return;
+    try {
+      const dataUrl = await resizeImageFileToDataUrl(file);
+      setEditingProduct({ ...editingProduct, image: dataUrl });
+    } catch (err) {
+      notify('error', err instanceof Error ? err.message : 'Product image upload failed.');
+    }
+  };
+
+  const handleAddProductVariant = () => {
+    if (!editingProduct) return;
+    const current = editingProduct.variants ? [...editingProduct.variants] : [];
+    if (current.length >= 20) return;
+
+    if (current.length === 0) {
+      // Seed first row with current single-pack price + second empty weight/size option
+      current.push({
+        id: `var-${Date.now()}-1`,
+        label: editingProduct.unit.trim() || '50g',
+        originalPrice: Math.max(0, Number(editingProduct.originalPrice) || 0),
+        discountPrice: Math.max(0, Number(editingProduct.discountPrice) || 0),
+      });
+      current.push({
+        id: `var-${Date.now()}-2`,
+        label: '100g',
+        originalPrice: Math.max(0, (Number(editingProduct.originalPrice) || 0) * 2),
+        discountPrice: Math.max(0, (Number(editingProduct.discountPrice) || 0) * 2),
+      });
+    } else {
+      current.push({
+        id: `var-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+        label: '',
+        originalPrice: Math.max(0, Number(editingProduct.originalPrice) || 0),
+        discountPrice: Math.max(0, Number(editingProduct.discountPrice) || 0),
+      });
+    }
+
+    setEditingProduct({
+      ...editingProduct,
+      variants: current,
+    });
+  };
+
+  const handleUpdateProductVariant = (
+    variantId: string,
+    field: keyof Omit<ProductVariant, 'id'>,
+    value: string,
+  ) => {
+    if (!editingProduct) return;
+    const updated = (editingProduct.variants ?? []).map((v) =>
+      v.id === variantId
+        ? {
+            ...v,
+            [field]: field === 'label' ? value : Math.max(0, Number(value) || 0),
+          }
+        : v,
+    );
+    setEditingProduct({ ...editingProduct, variants: updated });
+  };
+
+  const handleRemoveProductVariant = (variantId: string) => {
+    if (!editingProduct) return;
+    setEditingProduct({
+      ...editingProduct,
+      variants: (editingProduct.variants ?? []).filter((v) => v.id !== variantId),
+    });
+  };
+
+  const handleSaveProductForm = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingProduct) return;
+    if (!editingProduct.name.trim()) {
+      notify('error', 'Product name is required.');
+      return;
+    }
+
+    const cleanedCategory = editingProduct.category.trim() || 'Plumber Products';
+    const cleanedVariants = (editingProduct.variants ?? [])
+      .filter((v) => v.label.trim().length > 0)
+      .slice(0, 20)
+      .map((v, idx) => ({
+        id: v.id || `var-${Date.now()}-${idx}`,
+        label: v.label.trim(),
+        originalPrice: Math.max(0, Number(v.originalPrice) || 0),
+        discountPrice: Math.max(0, Number(v.discountPrice) || 0),
+      }));
+
+    const firstVariant = cleanedVariants[0];
+    const cleanedProduct: ProductItem = {
+      ...editingProduct,
+      name: editingProduct.name.trim(),
+      category: cleanedCategory,
+      description: editingProduct.description.trim(),
+      unit: firstVariant ? firstVariant.label : editingProduct.unit.trim() || '1 Pc',
+      originalPrice: firstVariant
+        ? firstVariant.originalPrice
+        : Math.max(0, Number(editingProduct.originalPrice) || 0),
+      discountPrice: firstVariant
+        ? firstVariant.discountPrice
+        : Math.max(0, Number(editingProduct.discountPrice) || 0),
+      deliveryCharge: Math.max(0, Number(editingProduct.deliveryCharge) || 0),
+      inStock: Boolean(editingProduct.inStock),
+      active: Boolean(editingProduct.active),
+      variants: cleanedVariants,
+    };
+
+    const categoryAlreadySaved = allProductCategories.some(
+      (c) => c.toLowerCase() === cleanedCategory.toLowerCase(),
+    );
+
+    const ok = await ensureInitializedThenRun(
+      async () => {
+        if (!categoryAlreadySaved) {
+          await saveProductCategoriesInDb(
+            [...allProductCategories, cleanedCategory],
+            storeData.settings,
+          );
+        }
+        await upsertProductInDb(cleanedProduct, isNewProduct);
+      },
+      isNewProduct ? 'Product added to Firestore.' : 'Product updated in Firestore.',
+    );
+
+    if (ok) {
+      setEditingProduct(null);
+      setIsNewProduct(false);
+    }
+  };
+
+  const handleToggleProductActive = async (product: ProductItem) => {
+    await ensureInitializedThenRun(
+      () => upsertProductInDb({ ...product, active: !product.active }, false),
+      'Product visibility updated live.',
+    );
+  };
+
+  const handleToggleProductInStock = async (product: ProductItem) => {
+    await ensureInitializedThenRun(
+      () => upsertProductInDb({ ...product, inStock: !product.inStock }, false),
+      product.inStock ? 'Marked Out of Stock.' : 'Marked In Stock.',
+    );
+  };
+
+  const handleDeleteProduct = async (productId: string) => {
+    await ensureInitializedThenRun(
+      () => deleteProductInDb(productId),
+      'Product deleted from Firestore.',
+      productId,
     );
   };
 
@@ -468,6 +694,7 @@ export function AdminPanel({
       ...editingCoupon,
       code: cleanCode,
       discountAmount: Math.max(1, Number(editingCoupon.discountAmount) || 0),
+      appliesTo: editingCoupon.appliesTo === 'product' ? 'product' : 'service',
     };
 
     const ok = await ensureInitializedThenRun(
@@ -558,6 +785,7 @@ export function AdminPanel({
             {(
               [
                 { id: 'services', label: `Services (${storeData.services.length})` },
+                { id: 'products', label: `Products (${storeData.products.length})` },
                 { id: 'categories', label: `Category Tiles (${storeData.categories.length})` },
                 { id: 'posters', label: `Offer Posters (${storeData.posters.length})` },
                 { id: 'spotlights', label: `In the Spotlight (${storeData.spotlights.length})` },
@@ -572,6 +800,7 @@ export function AdminPanel({
                 onClick={() => {
                   setActiveTab(tab.id);
                   setEditingService(null);
+                  setEditingProduct(null);
                   setEditingCategory(null);
                   setEditingPoster(null);
                   setEditingSpotlight(null);
@@ -891,6 +1120,657 @@ export function AdminPanel({
                 >
                   <Check className="w-4 h-4" />
                   <span>{saving ? 'Saving...' : 'Save Service'}</span>
+                </button>
+              </div>
+            </form>
+          )}
+
+          {/* PRODUCTS LIST TAB (/products) */}
+          {activeTab === 'products' && !editingProduct && (
+            <div className="space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <h3 className="font-display text-sm font-bold text-zinc-900">
+                    Shop Products &amp; Categories
+                  </h3>
+                  <p className="text-xs text-zinc-500">
+                    Add products with multiple pack/weight options (50g, 100g, 250g) or create new product categories
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveTab('coupons');
+                      setCouponScopeFilter('product');
+                      setIsNewCoupon(true);
+                      setEditingCoupon(createEmptyCoupon('product'));
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#0F766E] bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 rounded-lg cursor-pointer"
+                  >
+                    <Tag className="w-3.5 h-3.5" />
+                    <span>+ Product Coupon</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAddingCategoryOpen((prev) => !prev)}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-zinc-800 bg-zinc-100 hover:bg-zinc-200 rounded-lg cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Add New Category</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsNewProduct(true);
+                      setEditingProduct({
+                        ...createEmptyProduct(),
+                        category:
+                          productCategoryFilter !== 'All'
+                            ? productCategoryFilter
+                            : 'Plumber Products',
+                      });
+                    }}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#0F766E] hover:bg-[#0D5F58] rounded-lg cursor-pointer"
+                  >
+                    <Plus className="w-4 h-4" />
+                    <span>Add New Product</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Inline New Category Creator */}
+              {addingCategoryOpen && (
+                <div className="bg-zinc-50 border border-zinc-200 rounded-xl p-3.5 flex flex-col sm:flex-row sm:items-center gap-2.5">
+                  <input
+                    type="text"
+                    maxLength={60}
+                    value={newCategoryName}
+                    onChange={(e) => setNewCategoryName(e.target.value)}
+                    placeholder="Enter new product category name (e.g. Hardware Items, Cleaning Liquids)"
+                    className="flex-1 px-3.5 py-2 text-sm bg-white border border-zinc-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F766E]"
+                  />
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      disabled={saving}
+                      onClick={() => handleAddNewProductCategory(false)}
+                      className="px-4 py-2 text-xs font-semibold text-white bg-[#0F766E] hover:bg-[#0D5F58] rounded-lg cursor-pointer disabled:opacity-60"
+                    >
+                      Save Category
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAddingCategoryOpen(false);
+                        setNewCategoryName('');
+                      }}
+                      className="px-3 py-2 text-xs font-medium text-zinc-600 hover:text-zinc-900 cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Category Filter Chips */}
+              <div className="flex flex-wrap items-center gap-2">
+                {['All', ...allProductCategories].map((cat) => {
+                  const count =
+                    cat === 'All'
+                      ? storeData.products.length
+                      : storeData.products.filter(
+                          (p) => p.category.trim().toLowerCase() === cat.toLowerCase(),
+                        ).length;
+                  const active = productCategoryFilter.toLowerCase() === cat.toLowerCase();
+                  return (
+                    <button
+                      key={cat}
+                      type="button"
+                      onClick={() => setProductCategoryFilter(cat)}
+                      className={`px-3 py-1.5 text-xs font-semibold rounded-lg border transition-colors cursor-pointer ${
+                        active
+                          ? 'bg-[#18181B] text-white border-[#18181B]'
+                          : 'bg-zinc-50 text-zinc-700 border-zinc-200 hover:border-zinc-400'
+                      }`}
+                    >
+                      {cat} ({count})
+                    </button>
+                  );
+                })}
+              </div>
+
+              {(() => {
+                const visibleList = storeData.products.filter(
+                  (p) =>
+                    productCategoryFilter === 'All' ||
+                    p.category.trim().toLowerCase() === productCategoryFilter.toLowerCase(),
+                );
+                if (visibleList.length === 0) {
+                  return (
+                    <div className="border border-zinc-200 rounded-xl p-8 text-center text-sm text-zinc-500">
+                      No products in this category yet. Click Add New Product to create one.
+                    </div>
+                  );
+                }
+                return (
+                  <div className="divide-y divide-zinc-200 border border-zinc-200 rounded-xl overflow-hidden">
+                    {visibleList.map((prod) => (
+                      <div
+                        key={prod.id}
+                        className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white hover:bg-zinc-50/70"
+                      >
+                        <div className="flex items-center gap-3.5 min-w-0">
+                          <div className="w-16 h-12 rounded-lg overflow-hidden bg-zinc-100 shrink-0">
+                            <ResilientImage
+                              src={prod.image}
+                              alt={prod.name}
+                              className="w-full h-full object-cover"
+                            />
+                          </div>
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <h4 className="text-sm font-semibold text-zinc-900 truncate">
+                                {prod.name}
+                              </h4>
+                              <span className="px-2 py-0.5 text-[10px] font-bold rounded bg-zinc-100 text-zinc-700">
+                                {prod.category}
+                              </span>
+                              {!prod.inStock && (
+                                <span className="px-2 py-0.5 text-[10px] font-bold rounded bg-red-50 text-red-700">
+                                  Out of Stock
+                                </span>
+                              )}
+                            </div>
+                            {prod.variants && prod.variants.length > 0 ? (
+                              <p className="text-xs text-zinc-600 mt-0.5 tabular-nums truncate">
+                                {prod.variants.map((v) => `${v.label}: ₹${v.discountPrice}`).join(' · ')}
+                              </p>
+                            ) : (
+                              <p className="text-xs text-zinc-500 mt-0.5 tabular-nums">
+                                {prod.unit || '1 Pc'} · Price ₹{prod.discountPrice}{' '}
+                                {prod.originalPrice > prod.discountPrice && (
+                                  <span className="line-through text-zinc-400">
+                                    ₹{prod.originalPrice}
+                                  </span>
+                                )}
+                              </p>
+                            )}
+                            <p className="text-[11px] text-amber-800 font-medium mt-0.5">
+                              Delivery:{' '}
+                              {(prod.deliveryCharge ?? 0) > 0
+                                ? `₹${prod.deliveryCharge} + According to distance (Contact Owner)`
+                                : 'According to distance — Contact the Owner'}
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2 shrink-0">
+                          <button
+                            type="button"
+                            disabled={saving}
+                            onClick={() => handleToggleProductInStock(prod)}
+                            className={`px-2.5 py-1.5 text-xs font-semibold rounded-lg cursor-pointer ${
+                              prod.inStock
+                                ? 'bg-emerald-50 text-[#0F766E]'
+                                : 'bg-amber-50 text-amber-800'
+                            }`}
+                          >
+                            {prod.inStock ? 'In Stock' : 'Out of Stock'}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={saving}
+                            onClick={() => handleToggleProductActive(prod)}
+                            className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg cursor-pointer ${
+                              prod.active
+                                ? 'bg-emerald-50 text-[#0F766E]'
+                                : 'bg-zinc-100 text-zinc-600'
+                            }`}
+                          >
+                            {prod.active ? (
+                              <Eye className="w-3.5 h-3.5" />
+                            ) : (
+                              <EyeOff className="w-3.5 h-3.5" />
+                            )}
+                            <span>{prod.active ? 'Visible' : 'Hidden'}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setIsNewProduct(false);
+                              setEditingProduct({
+                                ...prod,
+                                variants: prod.variants ? [...prod.variants] : [],
+                              });
+                            }}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-zinc-700 bg-zinc-100 hover:bg-zinc-200 rounded-lg cursor-pointer"
+                          >
+                            <Edit3 className="w-3.5 h-3.5" />
+                            <span>Edit</span>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={saving}
+                            onClick={() => handleDeleteProduct(prod.id)}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-red-700 bg-red-50 hover:bg-red-100 rounded-lg cursor-pointer disabled:opacity-60"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            <span>Delete</span>
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                );
+              })()}
+            </div>
+          )}
+
+          {/* ADD / EDIT PRODUCT FORM */}
+          {activeTab === 'products' && editingProduct && (
+            <form onSubmit={handleSaveProductForm} className="space-y-6">
+              <div className="flex items-center justify-between pb-3 border-b border-zinc-200">
+                <h3 className="font-display text-base font-bold text-zinc-900">
+                  {isNewProduct ? 'Add New Product' : `Edit Product: ${editingProduct.name}`}
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setEditingProduct(null)}
+                  className="text-xs font-medium text-zinc-600 hover:text-zinc-900 cursor-pointer"
+                >
+                  Back to list
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+                <div className="space-y-3">
+                  <label className="block text-xs font-semibold text-zinc-700">Product Photo</label>
+                  <div className="aspect-[4/3] rounded-xl overflow-hidden bg-zinc-100 border border-zinc-200">
+                    <ResilientImage
+                      src={editingProduct.image}
+                      alt={editingProduct.name || 'Product preview'}
+                      className="w-full h-full object-cover"
+                    />
+                  </div>
+                  <label className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 text-xs font-semibold text-zinc-800 bg-zinc-100 hover:bg-zinc-200 rounded-lg cursor-pointer transition-colors">
+                    <ImagePlus className="w-4 h-4" />
+                    <span>Upload Photo from Device</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      onChange={handleProductImageUpload}
+                      className="hidden"
+                    />
+                  </label>
+                </div>
+
+                <div className="md:col-span-2 grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div className="sm:col-span-2">
+                    <label className="block text-xs font-medium text-zinc-700 mb-1">
+                      Product Name *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      maxLength={140}
+                      value={editingProduct.name}
+                      onChange={(e) =>
+                        setEditingProduct({ ...editingProduct, name: e.target.value })
+                      }
+                      placeholder="e.g. Facial Scrub Cream / Waterproof Sealant"
+                      className="w-full px-3.5 py-2 text-sm border border-zinc-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F766E]"
+                    />
+                  </div>
+
+                  <div className="sm:col-span-2 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="block text-xs font-medium text-zinc-700">
+                        Product Category *
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => setAddingCategoryOpen((prev) => !prev)}
+                        className="text-xs font-semibold text-[#0F766E] hover:underline cursor-pointer"
+                      >
+                        + Create New Category
+                      </button>
+                    </div>
+
+                    {addingCategoryOpen && (
+                      <div className="flex items-center gap-2 bg-zinc-50 border border-zinc-200 rounded-lg p-2.5">
+                        <input
+                          type="text"
+                          maxLength={60}
+                          value={newCategoryName}
+                          onChange={(e) => setNewCategoryName(e.target.value)}
+                          placeholder="New category name..."
+                          className="flex-1 px-3 py-1.5 text-sm bg-white border border-zinc-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F766E]"
+                        />
+                        <button
+                          type="button"
+                          disabled={saving}
+                          onClick={() => handleAddNewProductCategory(true)}
+                          className="px-3 py-1.5 text-xs font-semibold text-white bg-[#0F766E] hover:bg-[#0D5F58] rounded-lg cursor-pointer disabled:opacity-60"
+                        >
+                          Add &amp; Select
+                        </button>
+                      </div>
+                    )}
+
+                    <div className="flex flex-wrap gap-1.5">
+                      {allProductCategories.map((cat) => (
+                        <button
+                          key={cat}
+                          type="button"
+                          onClick={() => setEditingProduct({ ...editingProduct, category: cat })}
+                          className={`px-2.5 py-1 text-xs font-semibold rounded-md border transition-colors cursor-pointer ${
+                            editingProduct.category.trim().toLowerCase() === cat.toLowerCase()
+                              ? 'bg-[#0F766E] text-white border-[#0F766E]'
+                              : 'bg-zinc-50 text-zinc-700 border-zinc-200 hover:border-zinc-400'
+                          }`}
+                        >
+                          {cat}
+                        </button>
+                      ))}
+                    </div>
+                    <input
+                      type="text"
+                      required
+                      maxLength={60}
+                      list="product-categories-list"
+                      value={editingProduct.category}
+                      onChange={(e) =>
+                        setEditingProduct({ ...editingProduct, category: e.target.value })
+                      }
+                      placeholder="Select above or type a new category name"
+                      className="w-full px-3.5 py-2 text-sm border border-zinc-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F766E]"
+                    />
+                    <datalist id="product-categories-list">
+                      {allProductCategories.map((cat) => (
+                        <option key={cat} value={cat} />
+                      ))}
+                    </datalist>
+                  </div>
+
+                  {(!editingProduct.variants || editingProduct.variants.length === 0) && (
+                    <>
+                      <div>
+                        <label className="block text-xs font-medium text-zinc-700 mb-1">
+                          Unit / Pack Size
+                        </label>
+                        <input
+                          type="text"
+                          maxLength={40}
+                          value={editingProduct.unit}
+                          onChange={(e) =>
+                            setEditingProduct({ ...editingProduct, unit: e.target.value })
+                          }
+                          placeholder="e.g. 50g, 100g, 1 Pc"
+                          className="w-full px-3.5 py-2 text-sm border border-zinc-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F766E]"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-medium text-zinc-700 mb-1">
+                          Original Price (MRP ₹) *
+                        </label>
+                        <input
+                          type="number"
+                          min={0}
+                          max={1000000}
+                          required
+                          value={editingProduct.originalPrice}
+                          onChange={(e) =>
+                            setEditingProduct({
+                              ...editingProduct,
+                              originalPrice: Number(e.target.value),
+                            })
+                          }
+                          className="w-full px-3.5 py-2 text-sm font-mono border border-zinc-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F766E]"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-medium text-zinc-700 mb-1">
+                          Selling Price (₹) *
+                        </label>
+                        <input
+                          type="number"
+                          min={0}
+                          max={1000000}
+                          required
+                          value={editingProduct.discountPrice}
+                          onChange={(e) =>
+                            setEditingProduct({
+                              ...editingProduct,
+                              discountPrice: Number(e.target.value),
+                            })
+                          }
+                          className="w-full px-3.5 py-2 text-sm font-mono border border-zinc-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F766E]"
+                        />
+                      </div>
+
+                      <div className="flex items-end pb-2">
+                        <p className="text-xs text-zinc-600 tabular-nums">
+                          Price Preview:{' '}
+                          <strong className="font-mono text-zinc-900">
+                            ₹{editingProduct.discountPrice}
+                          </strong>{' '}
+                          {editingProduct.originalPrice > editingProduct.discountPrice && (
+                            <span className="line-through text-zinc-400 font-mono">
+                              ₹{editingProduct.originalPrice}
+                            </span>
+                          )}
+                        </p>
+                      </div>
+                    </>
+                  )}
+
+                  {/* Multi-Weight / Pack Variants Section */}
+                  <div className="sm:col-span-2 border border-zinc-200 rounded-xl p-4 bg-zinc-50/70 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <h4 className="font-display text-xs sm:text-sm font-bold text-zinc-900">
+                          Multiple Weight / Pack Options (e.g. 50g, 100g, 250g)
+                        </h4>
+                        <p className="text-[11px] text-zinc-500">
+                          Add multiple weights or pack sizes with separate prices inside this single product
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={handleAddProductVariant}
+                        disabled={(editingProduct.variants?.length ?? 0) >= 20}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#18181B] hover:bg-[#0F766E] rounded-lg cursor-pointer disabled:opacity-50"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>
+                          {editingProduct.variants && editingProduct.variants.length > 0
+                            ? 'Add More Weight / Size'
+                            : 'Add Multiple Weights / Sizes'}
+                        </span>
+                      </button>
+                    </div>
+
+                    {editingProduct.variants && editingProduct.variants.length > 0 && (
+                      <div className="space-y-2.5">
+                        {editingProduct.variants.map((variant, idx) => (
+                          <div
+                            key={variant.id}
+                            className="grid grid-cols-12 gap-2 items-center bg-white border border-zinc-200 rounded-lg p-2.5"
+                          >
+                            <div className="col-span-5 sm:col-span-4">
+                              <label className="block text-[10px] font-medium text-zinc-500 mb-0.5">
+                                Pack / Weight #{idx + 1} *
+                              </label>
+                              <input
+                                type="text"
+                                required
+                                maxLength={60}
+                                value={variant.label}
+                                onChange={(e) =>
+                                  handleUpdateProductVariant(variant.id, 'label', e.target.value)
+                                }
+                                placeholder="50g / 100g / 1 Pc"
+                                className="w-full px-2.5 py-1.5 text-xs sm:text-sm border border-zinc-300 rounded-md focus:outline-none focus:ring-2 focus:ring-[#0F766E]"
+                              />
+                            </div>
+                            <div className="col-span-3 sm:col-span-3">
+                              <label className="block text-[10px] font-medium text-zinc-500 mb-0.5">
+                                MRP (₹)
+                              </label>
+                              <input
+                                type="number"
+                                min={0}
+                                max={1000000}
+                                required
+                                value={variant.originalPrice}
+                                onChange={(e) =>
+                                  handleUpdateProductVariant(
+                                    variant.id,
+                                    'originalPrice',
+                                    e.target.value,
+                                  )
+                                }
+                                className="w-full px-2.5 py-1.5 text-xs sm:text-sm font-mono border border-zinc-300 rounded-md focus:outline-none focus:ring-2 focus:ring-[#0F766E]"
+                              />
+                            </div>
+                            <div className="col-span-3 sm:col-span-4">
+                              <label className="block text-[10px] font-medium text-zinc-500 mb-0.5">
+                                Selling (₹) *
+                              </label>
+                              <input
+                                type="number"
+                                min={0}
+                                max={1000000}
+                                required
+                                value={variant.discountPrice}
+                                onChange={(e) =>
+                                  handleUpdateProductVariant(
+                                    variant.id,
+                                    'discountPrice',
+                                    e.target.value,
+                                  )
+                                }
+                                className="w-full px-2.5 py-1.5 text-xs sm:text-sm font-mono border border-zinc-300 rounded-md focus:outline-none focus:ring-2 focus:ring-[#0F766E]"
+                              />
+                            </div>
+                            <div className="col-span-1 flex justify-end pt-4">
+                              <button
+                                type="button"
+                                onClick={() => handleRemoveProductVariant(variant.id)}
+                                aria-label="Remove weight option"
+                                className="p-1.5 text-zinc-400 hover:text-red-600 cursor-pointer"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="sm:col-span-2 border border-amber-200 bg-amber-50/60 rounded-xl p-4 space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <h4 className="font-display text-xs sm:text-sm font-bold text-zinc-900">
+                          Delivery Charge Option
+                        </h4>
+                        <p className="text-[11px] text-amber-900 font-medium">
+                          Always shows on storefront &amp; cart: &ldquo;According to distance — Contact the Owner&rdquo;
+                        </p>
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-center">
+                      <div>
+                        <label className="block text-[11px] font-medium text-zinc-700 mb-1">
+                          Optional Starting Delivery Charge (₹, 0 = distance only)
+                        </label>
+                        <input
+                          type="number"
+                          min={0}
+                          max={100000}
+                          value={editingProduct.deliveryCharge ?? 0}
+                          onChange={(e) =>
+                            setEditingProduct({
+                              ...editingProduct,
+                              deliveryCharge: Math.max(0, Number(e.target.value) || 0),
+                            })
+                          }
+                          className="w-full px-3.5 py-2 text-sm font-mono bg-white border border-zinc-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F766E]"
+                        />
+                      </div>
+                      <p className="text-xs text-zinc-600 pt-1 sm:pt-4">
+                        Storefront Preview:{' '}
+                        <strong className="text-amber-900">
+                          {(editingProduct.deliveryCharge ?? 0) > 0
+                            ? `₹${editingProduct.deliveryCharge} + According to distance — Contact the Owner`
+                            : 'According to distance — Contact the Owner'}
+                        </strong>
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="sm:col-span-2">
+                    <label className="block text-xs font-medium text-zinc-700 mb-1">
+                      Description
+                    </label>
+                    <textarea
+                      rows={2}
+                      maxLength={600}
+                      value={editingProduct.description}
+                      onChange={(e) =>
+                        setEditingProduct({ ...editingProduct, description: e.target.value })
+                      }
+                      placeholder="Product features, quality & usage details..."
+                      className="w-full px-3.5 py-2 text-sm border border-zinc-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F766E]"
+                    />
+                  </div>
+
+                  <div className="sm:col-span-2 flex flex-wrap gap-6 pt-1">
+                    <label className="flex items-center gap-2 text-sm text-zinc-800 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={editingProduct.inStock}
+                        onChange={(e) =>
+                          setEditingProduct({ ...editingProduct, inStock: e.target.checked })
+                        }
+                        className="w-4 h-4 accent-[#0F766E] rounded"
+                      />
+                      <span>In Stock (Available for order)</span>
+                    </label>
+                    <label className="flex items-center gap-2 text-sm text-zinc-800 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={editingProduct.active}
+                        onChange={(e) =>
+                          setEditingProduct({ ...editingProduct, active: e.target.checked })
+                        }
+                        className="w-4 h-4 accent-[#0F766E] rounded"
+                      />
+                      <span>Visible on Website</span>
+                    </label>
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-end gap-3 pt-4 border-t border-zinc-200">
+                <button
+                  type="button"
+                  onClick={() => setEditingProduct(null)}
+                  className="px-4 py-2 text-sm font-medium text-zinc-700 bg-zinc-100 hover:bg-zinc-200 rounded-lg cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={saving}
+                  className="inline-flex items-center gap-2 px-5 py-2 text-sm font-semibold text-white bg-[#0F766E] hover:bg-[#0D5F58] rounded-lg cursor-pointer disabled:opacity-60"
+                >
+                  <Check className="w-4 h-4" />
+                  <span>{saving ? 'Saving...' : 'Save Product'}</span>
                 </button>
               </div>
             </form>
@@ -1639,92 +2519,164 @@ export function AdminPanel({
           {/* COUPONS TAB LIST */}
           {activeTab === 'coupons' && !editingCoupon && (
             <div className="space-y-4">
-              <div className="flex items-center justify-between">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div>
                   <h3 className="font-display text-sm font-bold text-zinc-900">
-                    Discount Coupons
+                    Discount Coupons (Services &amp; Products Separate)
                   </h3>
                   <p className="text-xs text-zinc-500">
-                    Create coupon names &amp; flat ₹ off amounts. Customers can select &amp; apply them in the cart checkout form.
+                    Service coupons only show in Home Service carts; Product coupons only show in Shop Product carts.
                   </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setIsNewCoupon(true);
-                    setEditingCoupon(createEmptyCoupon());
-                  }}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#0F766E] hover:bg-[#0D5F58] rounded-lg cursor-pointer"
-                >
-                  <Plus className="w-4 h-4" />
-                  <span>Add Coupon</span>
-                </button>
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsNewCoupon(true);
+                      setEditingCoupon(createEmptyCoupon('service'));
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#18181B] hover:bg-zinc-800 rounded-lg cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Add Service Coupon</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsNewCoupon(true);
+                      setEditingCoupon(createEmptyCoupon('product'));
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#0F766E] hover:bg-[#0D5F58] rounded-lg cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Add Product Coupon</span>
+                  </button>
+                </div>
               </div>
 
-              {storeData.coupons.length === 0 ? (
-                <div className="border border-zinc-200 rounded-xl p-8 text-center text-sm text-zinc-500">
-                  No coupons created yet. Click Add Coupon to offer an instant discount.
-                </div>
-              ) : (
-                <div className="divide-y divide-zinc-200 border border-zinc-200 rounded-xl overflow-hidden">
-                  {storeData.coupons.map((coupon) => (
-                    <div
-                      key={coupon.id}
-                      className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white"
-                    >
-                      <div className="flex items-center gap-3 min-w-0">
-                        <div className="w-10 h-10 rounded-xl bg-emerald-50 border border-emerald-200 text-[#0F766E] flex items-center justify-center shrink-0">
-                          <Tag className="w-4 h-4" />
-                        </div>
-                        <div className="min-w-0">
-                          <h4 className="text-sm font-mono font-bold text-zinc-900 truncate">
-                            {coupon.code}
-                          </h4>
-                          <p className="text-xs text-zinc-500 mt-0.5 tabular-nums">
-                            Minus <strong className="text-[#0F766E]">₹{coupon.discountAmount}</strong> from total payable
-                          </p>
-                        </div>
-                      </div>
+              {/* Coupon Scope Filter */}
+              <div className="flex flex-wrap items-center gap-2">
+                {(
+                  [
+                    { id: 'All', label: `All (${storeData.coupons.length})` },
+                    {
+                      id: 'service',
+                      label: `Service Coupons (${storeData.coupons.filter((c) => (c.appliesTo ?? 'service') === 'service').length})`,
+                    },
+                    {
+                      id: 'product',
+                      label: `Product Coupons (${storeData.coupons.filter((c) => c.appliesTo === 'product').length})`,
+                    },
+                  ] as const
+                ).map((chip) => (
+                  <button
+                    key={chip.id}
+                    type="button"
+                    onClick={() => setCouponScopeFilter(chip.id)}
+                    className={`px-3 py-1.5 text-xs font-semibold rounded-lg border transition-colors cursor-pointer ${
+                      couponScopeFilter === chip.id
+                        ? 'bg-[#18181B] text-white border-[#18181B]'
+                        : 'bg-zinc-50 text-zinc-700 border-zinc-200 hover:border-zinc-400'
+                    }`}
+                  >
+                    {chip.label}
+                  </button>
+                ))}
+              </div>
 
-                      <div className="flex items-center gap-2 shrink-0">
-                        <button
-                          type="button"
-                          disabled={saving}
-                          onClick={() => handleToggleCouponActive(coupon)}
-                          className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg cursor-pointer ${
-                            coupon.active
-                              ? 'bg-emerald-50 text-[#0F766E]'
-                              : 'bg-zinc-100 text-zinc-600'
-                          }`}
-                        >
-                          {coupon.active ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
-                          <span>{coupon.active ? 'Active' : 'Disabled'}</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setIsNewCoupon(false);
-                            setEditingCoupon({ ...coupon });
-                          }}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-zinc-700 bg-zinc-100 hover:bg-zinc-200 rounded-lg cursor-pointer"
-                        >
-                          <Edit3 className="w-3.5 h-3.5" />
-                          <span>Edit</span>
-                        </button>
-                        <button
-                          type="button"
-                          disabled={saving}
-                          onClick={() => handleDeleteCoupon(coupon.id)}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-red-700 bg-red-50 hover:bg-red-100 rounded-lg cursor-pointer disabled:opacity-60"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                          <span>Delete</span>
-                        </button>
-                      </div>
+              {(() => {
+                const visibleCoupons = storeData.coupons.filter((c) => {
+                  const target = c.appliesTo === 'product' ? 'product' : 'service';
+                  return couponScopeFilter === 'All' || target === couponScopeFilter;
+                });
+
+                if (visibleCoupons.length === 0) {
+                  return (
+                    <div className="border border-zinc-200 rounded-xl p-8 text-center text-sm text-zinc-500">
+                      No coupons in this section yet. Click Add Service Coupon or Add Product Coupon to create one.
                     </div>
-                  ))}
-                </div>
-              )}
+                  );
+                }
+
+                return (
+                  <div className="divide-y divide-zinc-200 border border-zinc-200 rounded-xl overflow-hidden">
+                    {visibleCoupons.map((coupon) => {
+                      const isProductCoupon = coupon.appliesTo === 'product';
+                      return (
+                        <div
+                          key={coupon.id}
+                          className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white"
+                        >
+                          <div className="flex items-center gap-3 min-w-0">
+                            <div className="w-10 h-10 rounded-xl bg-emerald-50 border border-emerald-200 text-[#0F766E] flex items-center justify-center shrink-0">
+                              <Tag className="w-4 h-4" />
+                            </div>
+                            <div className="min-w-0">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <h4 className="text-sm font-mono font-bold text-zinc-900 truncate">
+                                  {coupon.code}
+                                </h4>
+                                <span
+                                  className={`px-2 py-0.5 text-[10px] font-bold rounded ${
+                                    isProductCoupon
+                                      ? 'bg-amber-100 text-amber-900'
+                                      : 'bg-zinc-100 text-zinc-800'
+                                  }`}
+                                >
+                                  {isProductCoupon ? 'Product Coupon' : 'Service Coupon'}
+                                </span>
+                              </div>
+                              <p className="text-xs text-zinc-500 mt-0.5 tabular-nums">
+                                Minus <strong className="text-[#0F766E]">₹{coupon.discountAmount}</strong> from{' '}
+                                {isProductCoupon ? 'Product order' : 'Service booking'} total
+                              </p>
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-2 shrink-0">
+                            <button
+                              type="button"
+                              disabled={saving}
+                              onClick={() => handleToggleCouponActive(coupon)}
+                              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg cursor-pointer ${
+                                coupon.active
+                                  ? 'bg-emerald-50 text-[#0F766E]'
+                                  : 'bg-zinc-100 text-zinc-600'
+                              }`}
+                            >
+                              {coupon.active ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
+                              <span>{coupon.active ? 'Active' : 'Disabled'}</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setIsNewCoupon(false);
+                                setEditingCoupon({
+                                  ...coupon,
+                                  appliesTo: coupon.appliesTo === 'product' ? 'product' : 'service',
+                                });
+                              }}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-zinc-700 bg-zinc-100 hover:bg-zinc-200 rounded-lg cursor-pointer"
+                            >
+                              <Edit3 className="w-3.5 h-3.5" />
+                              <span>Edit</span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={saving}
+                              onClick={() => handleDeleteCoupon(coupon.id)}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-red-700 bg-red-50 hover:bg-red-100 rounded-lg cursor-pointer disabled:opacity-60"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              <span>Delete</span>
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                );
+              })()}
             </div>
           )}
 
@@ -1733,7 +2685,11 @@ export function AdminPanel({
             <form onSubmit={handleSaveCouponForm} className="max-w-lg space-y-5">
               <div className="flex items-center justify-between pb-3 border-b border-zinc-200">
                 <h3 className="font-display text-base font-bold text-zinc-900">
-                  {isNewCoupon ? 'Add New Coupon' : `Edit Coupon: ${editingCoupon.code}`}
+                  {isNewCoupon
+                    ? editingCoupon.appliesTo === 'product'
+                      ? 'Add Product Discount Coupon'
+                      : 'Add Service Discount Coupon'
+                    : `Edit Coupon: ${editingCoupon.code}`}
                 </h3>
                 <button
                   type="button"
@@ -1742,6 +2698,45 @@ export function AdminPanel({
                 >
                   Back to list
                 </button>
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="block text-xs font-medium text-zinc-700">
+                  Coupon Valid For *
+                </label>
+                <div className="grid grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setEditingCoupon({ ...editingCoupon, appliesTo: 'service' })
+                    }
+                    className={`px-3.5 py-2.5 text-xs font-semibold rounded-xl border transition-all cursor-pointer ${
+                      (editingCoupon.appliesTo ?? 'service') === 'service'
+                        ? 'bg-[#18181B] text-white border-[#18181B] shadow-xs'
+                        : 'bg-white text-zinc-700 border-zinc-300 hover:border-zinc-500'
+                    }`}
+                  >
+                    Home Services Only
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setEditingCoupon({ ...editingCoupon, appliesTo: 'product' })
+                    }
+                    className={`px-3.5 py-2.5 text-xs font-semibold rounded-xl border transition-all cursor-pointer ${
+                      editingCoupon.appliesTo === 'product'
+                        ? 'bg-[#0F766E] text-white border-[#0F766E] shadow-xs'
+                        : 'bg-white text-zinc-700 border-zinc-300 hover:border-zinc-500'
+                    }`}
+                  >
+                    Shop Products Only
+                  </button>
+                </div>
+                <p className="text-[11px] text-zinc-500">
+                  {editingCoupon.appliesTo === 'product'
+                    ? 'Shown & valid only when customer adds Shop Products to their cart.'
+                    : 'Shown & valid only when customer books Home Services.'}
+                </p>
               </div>
 
               <div>
@@ -1759,7 +2754,11 @@ export function AdminPanel({
                       code: e.target.value.toUpperCase(),
                     })
                   }
-                  placeholder="e.g. SAVE100, DIWALI50, AURANGABAD"
+                  placeholder={
+                    editingCoupon.appliesTo === 'product'
+                      ? 'e.g. PROD50, SHOP100, ITEM50'
+                      : 'e.g. SAVE100, DIWALI50, AURANGABAD'
+                  }
                   className="w-full px-3.5 py-2.5 text-sm font-mono font-semibold uppercase border border-zinc-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F766E]"
                 />
               </div>
@@ -1784,7 +2783,8 @@ export function AdminPanel({
                   className="w-full px-3.5 py-2.5 text-sm font-mono border border-zinc-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F766E]"
                 />
                 <p className="text-xs text-zinc-500 mt-1">
-                  When customer selects this coupon, <strong className="text-zinc-800">₹{editingCoupon.discountAmount}</strong> will be subtracted from their total.
+                  When customer selects this coupon, <strong className="text-zinc-800">₹{editingCoupon.discountAmount}</strong> will be subtracted from their{' '}
+                  {editingCoupon.appliesTo === 'product' ? 'product order' : 'service'} total.
                 </p>
               </div>
 

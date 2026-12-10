@@ -3,6 +3,7 @@ import {
   deleteDoc,
   doc,
   getDoc,
+  getDocs,
   onSnapshot,
   serverTimestamp,
   setDoc,
@@ -15,6 +16,8 @@ import type {
   CouponItem,
   PosterItem,
   PriceListItem,
+  ProductItem,
+  ProductVariant,
   ServiceItem,
   SpotlightItem,
   StoreData,
@@ -50,6 +53,47 @@ function buildServicePayload(service: ServiceItem) {
     visitingCharge: Math.min(100000, Math.max(0, Number(service.visitingCharge) || 0)),
     duration: (service.duration || '').trim().slice(0, 60),
     priceList: sanitizePriceList(service.priceList || []),
+  };
+}
+
+function sanitizeProductVariants(variants?: ProductVariant[]): ProductVariant[] {
+  if (!Array.isArray(variants)) return [];
+  return variants
+    .filter((v) => v && v.label.trim().length > 0)
+    .slice(0, 20)
+    .map((v, idx) => ({
+      id: sanitizeId(v.id || `var-${idx}`, 'var'),
+      label: v.label.trim().slice(0, 60),
+      originalPrice: Math.min(1000000, Math.max(0, Number(v.originalPrice) || 0)),
+      discountPrice: Math.min(1000000, Math.max(0, Number(v.discountPrice) || 0)),
+    }));
+}
+
+function buildProductPayload(product: ProductItem) {
+  const id = sanitizeId(product.id, 'prod');
+  const variants = sanitizeProductVariants(product.variants);
+  const firstVariant = variants[0];
+  const unit = (product.unit || '').trim().slice(0, 40) || firstVariant?.label.slice(0, 40) || '';
+  const originalPrice = firstVariant
+    ? firstVariant.originalPrice
+    : Math.min(1000000, Math.max(0, Number(product.originalPrice) || 0));
+  const discountPrice = firstVariant
+    ? firstVariant.discountPrice
+    : Math.min(1000000, Math.max(0, Number(product.discountPrice) || 0));
+
+  return {
+    id,
+    name: product.name.trim().slice(0, 140) || 'Home Product',
+    category: product.category.trim().slice(0, 60) || 'Plumber Products',
+    description: product.description.trim().slice(0, 600),
+    unit,
+    image: (product.image || '').slice(0, 300000),
+    originalPrice,
+    discountPrice,
+    deliveryCharge: Math.min(100000, Math.max(0, Number(product.deliveryCharge) || 0)),
+    inStock: Boolean(product.inStock),
+    active: Boolean(product.active),
+    variants,
   };
 }
 
@@ -94,6 +138,22 @@ function buildCategoryTilePayload(category: CategoryTileItem) {
   };
 }
 
+function sanitizeProductCategories(raw?: string[]): string[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const cleaned: string[] = [];
+  for (const item of raw) {
+    const label = String(item || '').trim().slice(0, 60);
+    if (!label) continue;
+    const key = label.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    cleaned.push(label);
+    if (cleaned.length >= 30) break;
+  }
+  return cleaned;
+}
+
 function buildSettingsPayload(settings: StoreSettings) {
   const digits = String(settings.whatsappNumber || '9661912470').replace(/\D/g, '').slice(-15);
   const whatsappNumber = digits.length >= 10 ? digits : '9661912470';
@@ -103,6 +163,7 @@ function buildSettingsPayload(settings: StoreSettings) {
   const upiQrImage = String(
     settings.upiQrImage || '/assets/aistudio/Screenshot_2026_1202_022246_22248bbc.png',
   ).slice(0, 300000);
+  const productCategories = sanitizeProductCategories(settings.productCategories);
 
   return {
     whatsappNumber,
@@ -111,6 +172,7 @@ function buildSettingsPayload(settings: StoreSettings) {
     upiId,
     upiAccountNumber,
     upiQrImage,
+    ...(productCategories.length > 0 ? { productCategories } : {}),
   };
 }
 
@@ -121,6 +183,7 @@ function buildCouponPayload(coupon: CouponItem) {
     id,
     code,
     discountAmount: Math.min(100000, Math.max(0, Number(coupon.discountAmount) || 0)),
+    appliesTo: (coupon.appliesTo === 'product' ? 'product' : 'service') as 'service' | 'product',
     active: Boolean(coupon.active),
   };
 }
@@ -131,6 +194,7 @@ export interface StoreListenersResult {
 
 export function subscribeToStoreData(callbacks: {
   onServices: (services: ServiceItem[], emptyInDb: boolean) => void;
+  onProducts: (products: ProductItem[], emptyInDb: boolean) => void;
   onPosters: (posters: PosterItem[], emptyInDb: boolean) => void;
   onSpotlights: (spotlights: SpotlightItem[], emptyInDb: boolean) => void;
   onCategories: (categories: CategoryTileItem[], emptyInDb: boolean) => void;
@@ -150,6 +214,24 @@ export function subscribeToStoreData(callbacks: {
     (error) => {
       try {
         handleFirestoreError(error, OperationType.LIST, 'services');
+      } catch (e) {
+        callbacks.onError(e instanceof Error ? e : new Error(String(e)));
+      }
+    },
+  );
+
+  const unsubProducts = onSnapshot(
+    collection(db, 'products'),
+    (snapshot) => {
+      const list: ProductItem[] = snapshot.docs.map((d) => ({
+        ...(d.data() as ProductItem),
+        id: d.id,
+      }));
+      callbacks.onProducts(list, snapshot.empty);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, 'products');
       } catch (e) {
         callbacks.onError(e instanceof Error ? e : new Error(String(e)));
       }
@@ -251,6 +333,7 @@ export function subscribeToStoreData(callbacks: {
   return {
     unsubscribe: () => {
       unsubServices();
+      unsubProducts();
       unsubPosters();
       unsubSpotlights();
       unsubCategories();
@@ -296,6 +379,47 @@ export async function deleteServiceInDb(serviceId: string): Promise<void> {
   const path = `services/${serviceId}`;
   try {
     await deleteDoc(doc(db, 'services', serviceId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function upsertProductInDb(product: ProductItem, isNew: boolean): Promise<void> {
+  const payload = buildProductPayload(product);
+  const ref = doc(db, 'products', payload.id);
+  const path = `products/${payload.id}`;
+  try {
+    if (isNew) {
+      await setDoc(ref, {
+        ...payload,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      const snap = await getDoc(ref);
+      if (!snap.exists()) {
+        await setDoc(ref, {
+          ...payload,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        const { id: _ignoreId, ...updatable } = payload;
+        await updateDoc(ref, {
+          ...updatable,
+          updatedAt: serverTimestamp(),
+        });
+      }
+    }
+  } catch (error) {
+    handleFirestoreError(error, isNew ? OperationType.CREATE : OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteProductInDb(productId: string): Promise<void> {
+  const path = `products/${productId}`;
+  try {
+    await deleteDoc(doc(db, 'products', productId));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
@@ -475,8 +599,41 @@ export async function saveSettingsInDb(settings: StoreSettings): Promise<void> {
     await setDoc(doc(db, 'settings', 'store'), {
       ...payload,
       seededDefaults: true,
+      seededProducts: settings.seededProducts ?? true,
       updatedAt: serverTimestamp(),
     });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function saveProductCategoriesInDb(
+  categories: string[],
+  fallbackSettings: StoreSettings,
+): Promise<void> {
+  const cleaned = sanitizeProductCategories(categories);
+  const ref = doc(db, 'settings', 'store');
+  const path = 'settings/store';
+  try {
+    const snap = await getDoc(ref);
+    if (snap.exists()) {
+      await updateDoc(ref, {
+        productCategories: cleaned,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      const payload = buildSettingsPayload({
+        ...fallbackSettings,
+        productCategories: cleaned,
+      });
+      await setDoc(ref, {
+        ...payload,
+        productCategories: cleaned,
+        seededDefaults: true,
+        seededProducts: true,
+        updatedAt: serverTimestamp(),
+      });
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
@@ -494,6 +651,50 @@ export async function markStoreSeededInDb(): Promise<void> {
     }
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, 'settings/store');
+  }
+}
+
+export async function seedStarterProductsOnceInDb(
+  products: ProductItem[],
+  options?: { skipId?: string },
+): Promise<void> {
+  const settingsRef = doc(db, 'settings', 'store');
+  try {
+    const settingsSnap = await getDoc(settingsRef);
+    if (settingsSnap.exists() && settingsSnap.data()?.seededProducts === true) {
+      return;
+    }
+
+    const existingProductsSnap = await getDocs(collection(db, 'products'));
+    const batch = writeBatch(db);
+    let hasWrites = false;
+
+    if (existingProductsSnap.empty) {
+      for (const prod of products) {
+        const payload = buildProductPayload(prod);
+        if (options?.skipId && payload.id === options.skipId) continue;
+        batch.set(doc(db, 'products', payload.id), {
+          ...payload,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        hasWrites = true;
+      }
+    }
+
+    if (settingsSnap.exists()) {
+      batch.update(settingsRef, {
+        seededProducts: true,
+        updatedAt: serverTimestamp(),
+      });
+      hasWrites = true;
+    }
+
+    if (hasWrites) {
+      await batch.commit();
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'products/batch-seed');
   }
 }
 
@@ -526,6 +727,21 @@ export async function seedInitialStoreToDb(
       const payload = buildServicePayload(svc);
       if (skipId && payload.id === skipId) continue;
       const ref = doc(db, 'services', payload.id);
+      const snap = await getDoc(ref);
+      if (!snap.exists()) {
+        batch.set(ref, {
+          ...payload,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        hasWrites = true;
+      }
+    }
+
+    for (const prod of data.products) {
+      const payload = buildProductPayload(prod);
+      if (skipId && payload.id === skipId) continue;
+      const ref = doc(db, 'products', payload.id);
       const snap = await getDoc(ref);
       if (!snap.exists()) {
         batch.set(ref, {
@@ -602,12 +818,17 @@ export async function seedInitialStoreToDb(
       batch.set(settingsRef, {
         ...settingsPayload,
         seededDefaults: true,
+        seededProducts: true,
         updatedAt: serverTimestamp(),
       });
       hasWrites = true;
-    } else if (settingsSnap.data()?.seededDefaults !== true) {
+    } else if (
+      settingsSnap.data()?.seededDefaults !== true ||
+      settingsSnap.data()?.seededProducts !== true
+    ) {
       batch.update(settingsRef, {
         seededDefaults: true,
+        seededProducts: true,
         updatedAt: serverTimestamp(),
       });
       hasWrites = true;
