@@ -19,6 +19,7 @@ import { ConfettiCelebration } from './components/ConfettiCelebration.tsx';
 import { CustomServiceModal } from './components/CustomServiceModal.tsx';
 import { Header } from './components/Header.tsx';
 import { InstagramFollowModal } from './components/InstagramFollowModal.tsx';
+import { MixServicesCarousel } from './components/MixServicesCarousel.tsx';
 import { PaymentSuccessOverlay } from './components/PaymentSuccessOverlay.tsx';
 import { PosterCarousel } from './components/PosterCarousel.tsx';
 import { ProductDetailModal } from './components/ProductDetailModal.tsx';
@@ -382,6 +383,31 @@ export default function App() {
         svc.priceList.some((item) => item.name.toLowerCase().includes(q)),
     );
   }, [storeData.services, searchQuery]);
+
+  const mixedServices = useMemo(() => {
+    const byCategory = new Map<string, ServiceItem[]>();
+    storeData.services.forEach((svc) => {
+      const cat = svc.category.trim() || 'General';
+      const list = byCategory.get(cat) ?? [];
+      list.push(svc);
+      byCategory.set(cat, list);
+    });
+    const buckets = Array.from(byCategory.values());
+    const picked: ServiceItem[] = [];
+    let round = 0;
+    while (picked.length < storeData.services.length) {
+      let addedInRound = false;
+      for (const bucket of buckets) {
+        if (round < bucket.length) {
+          picked.push(bucket[round]);
+          addedInRound = true;
+        }
+      }
+      if (!addedInRound) break;
+      round += 1;
+    }
+    return picked;
+  }, [storeData.services]);
 
   const addonsService = useMemo(
     () => (addonsServiceId ? storeData.services.find((s) => s.id === addonsServiceId) ?? null : null),
@@ -867,6 +893,32 @@ export default function App() {
                     </button>
                   </div>
                 )}
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* Mixed Services Showcase (3 Visible at Once, Single Row Horizontal Slider Above Service Categories) */}
+        <MixServicesCarousel
+          services={mixedServices}
+          getCartQty={getCartQty}
+          onAdd={(id) => handleAddToCart(id, true)}
+          onUpdateQty={handleUpdateCartQty}
+          onViewDetails={(svc) => setDetailService(svc)}
+          onViewAll={() => setModalCategory('All')}
+        />
+
+        {/* Service Categories Tiles Grid */}
+        <section aria-label="Service Categories" className="bg-white border-b border-zinc-200/80">
+          <div className="max-w-6xl mx-auto px-4 sm:px-6 py-7 sm:py-9 space-y-5">
+            <div className="flex items-end justify-between gap-3">
+              <div>
+                <h2 className="font-display text-lg sm:text-xl font-bold text-zinc-900 tracking-tight [text-wrap:balance]">
+                  Service Categories
+                </h2>
+                <p className="text-xs sm:text-sm text-zinc-500 mt-0.5">
+                  Tap any category to explore all services &amp; rate cards
+                </p>
               </div>
             </div>
 
