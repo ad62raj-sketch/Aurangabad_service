@@ -50,7 +50,7 @@ export function SplashScreen({ visible, onFinish }: SplashScreenProps) {
     if (!visible) return;
     const timer = window.setTimeout(() => {
       onFinish();
-    }, 6000);
+    }, 3000);
     return () => window.clearTimeout(timer);
   }, [visible, onFinish]);
 
@@ -131,30 +131,11 @@ export function SplashScreen({ visible, onFinish }: SplashScreenProps) {
                 Home Services in Aurangabad
               </p>
 
-              {/* Soft Highlighted Tagline */}
-              <motion.p
-                initial={{ opacity: 0, scale: 0.94 }}
-                animate={{ opacity: 1, scale: 1 }}
-                transition={{ delay: 0.55, duration: 0.4 }}
-                className="px-4 py-1.5 rounded-xl bg-amber-100/90 border border-amber-300/80 text-xs sm:text-sm font-semibold text-zinc-900 shadow-2xs"
-              >
-                lo mene bhi business start kr ly 😂😂
-              </motion.p>
-
-              <motion.p
-                initial={{ opacity: 0, y: 6 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ delay: 1.05, duration: 0.4 }}
-                className="text-xs sm:text-sm font-semibold text-[#0F766E]"
-              >
-                ab aagya ho to service check krlo hamri 😄
-              </motion.p>
-
               <div className="w-44 h-1.5 bg-zinc-200 rounded-full overflow-hidden mt-1">
                 <motion.div
                   initial={{ scaleX: 0 }}
                   animate={{ scaleX: 1 }}
-                  transition={{ duration: 5.8, ease: 'easeInOut' }}
+                  transition={{ duration: 2.8, ease: 'easeInOut' }}
                   style={{ transformOrigin: 'left' }}
                   className="h-full w-full bg-[#0F766E] rounded-full"
                 />
