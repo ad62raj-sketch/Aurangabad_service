@@ -1304,6 +1304,8 @@ export default function App() {
         categories={categories}
         categoryTiles={storeData.categories}
         services={storeData.services}
+        coupons={storeData.coupons}
+        defaultVisitingCharge={storeData.settings.defaultVisitingCharge}
         totalCartItems={totalCartItems}
         grandTotal={cartBill.grandTotal}
         getCartQty={getCartQty}
